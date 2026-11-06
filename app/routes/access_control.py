@@ -1,0 +1,358 @@
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.database import get_db
+from app.schema import (
+    PermissionRead,
+    ServiceActiveUpdate,
+    RoleCreate,
+    RoleRead,
+    RoleUpdate,
+    ServiceCreate,
+    ServiceRead,
+    ServiceUpdate,
+    UserRoleAssignment,
+    UserRoleRead,
+)
+from app.services.access import require_permission
+from app.services.permissions import (
+    get_permission,
+    list_permission_roles,
+    list_permissions,
+    synchronize_permissions,
+)
+from app.services.roles import (
+    assign_permission,
+    assign_role,
+    clone_role,
+    create_role,
+    delete_role,
+    get_user_role,
+    list_role_users,
+    list_roles,
+    remove_permission,
+    remove_role,
+    update_role,
+)
+from app.services.services import (
+    get_service,
+    list_service_permissions,
+    list_services,
+    register_service,
+    set_service_active,
+    update_service,
+)
+
+router = APIRouter(prefix="/access-control", tags=["access-control"])
+ROLE_MANAGE_PERMISSION = "access_control.role.manage"
+USER_ROLE_MANAGE_PERMISSION = "access_control.user_role.manage"
+PERMISSION_MANAGE_PERMISSION = "access_control.permission.manage"
+SERVICE_MANAGE_PERMISSION = "access_control.service.manage"
+_UNSET = object()
+
+
+def _field_or_unset(payload, field_name: str):
+    return getattr(payload, field_name) if field_name in payload.model_fields_set else _UNSET
+
+
+def _error_response(error: LookupError | ValueError) -> HTTPException:
+    code = status.HTTP_404_NOT_FOUND if isinstance(error, LookupError) else status.HTTP_400_BAD_REQUEST
+    return HTTPException(status_code=code, detail=str(error))
+
+
+@router.post("/roles", response_model=RoleRead, status_code=status.HTTP_201_CREATED)
+async def create_role_route(
+    payload: RoleCreate,
+    session: AsyncSession = Depends(get_db),
+    current_user=Depends(require_permission(ROLE_MANAGE_PERMISSION)),
+) -> RoleRead:
+    try:
+        role = await create_role(
+            session, payload.name, payload.description
+        )
+        await session.commit()
+        return role
+    except (LookupError, ValueError) as error:
+        await session.rollback()
+        raise _error_response(error) from error
+
+
+@router.get("/roles", response_model=list[RoleRead])
+async def list_roles_route(
+    session: AsyncSession = Depends(get_db),
+    _current_user=Depends(require_permission(ROLE_MANAGE_PERMISSION)),
+) -> list[RoleRead]:
+    return await list_roles(session)
+
+
+@router.get("/permissions", response_model=list[PermissionRead])
+async def list_permissions_route(
+    service_id: UUID | None = Query(default=None),
+    active: bool | None = Query(default=None),
+    session: AsyncSession = Depends(get_db),
+    _current_user=Depends(require_permission(PERMISSION_MANAGE_PERMISSION)),
+) -> list[PermissionRead]:
+    return await list_permissions(session, service_id=service_id, active=active)
+
+
+@router.get("/permissions/{permission_id}", response_model=PermissionRead)
+async def get_permission_route(
+    permission_id: UUID,
+    session: AsyncSession = Depends(get_db),
+    _current_user=Depends(require_permission(PERMISSION_MANAGE_PERMISSION)),
+) -> PermissionRead:
+    try:
+        return await get_permission(session, permission_id)
+    except LookupError as error:
+        raise _error_response(error) from error
+
+
+@router.get("/permissions/{permission_id}/roles", response_model=list[RoleRead])
+async def permission_roles_route(
+    permission_id: UUID,
+    session: AsyncSession = Depends(get_db),
+    _current_user=Depends(require_permission(PERMISSION_MANAGE_PERMISSION)),
+) -> list[RoleRead]:
+    try:
+        return await list_permission_roles(session, permission_id)
+    except LookupError as error:
+        raise _error_response(error) from error
+
+
+@router.post("/services", response_model=ServiceRead, status_code=status.HTTP_201_CREATED)
+async def register_service_route(
+    payload: ServiceCreate,
+    session: AsyncSession = Depends(get_db),
+    _current_user=Depends(require_permission(SERVICE_MANAGE_PERMISSION)),
+) -> ServiceRead:
+    try:
+        service = await register_service(
+            session,
+            payload.identifier,
+            payload.name,
+            payload.permission_config_path,
+            payload.description,
+        )
+        await session.commit()
+        return service
+    except (LookupError, ValueError) as error:
+        await session.rollback()
+        raise _error_response(error) from error
+
+
+@router.get("/services", response_model=list[ServiceRead])
+async def list_services_route(
+    session: AsyncSession = Depends(get_db),
+    _current_user=Depends(require_permission(SERVICE_MANAGE_PERMISSION)),
+) -> list[ServiceRead]:
+    return await list_services(session)
+
+
+@router.get("/services/{service_id}", response_model=ServiceRead)
+async def get_service_route(
+    service_id: UUID,
+    session: AsyncSession = Depends(get_db),
+    _current_user=Depends(require_permission(SERVICE_MANAGE_PERMISSION)),
+) -> ServiceRead:
+    try:
+        return await get_service(session, service_id)
+    except LookupError as error:
+        raise _error_response(error) from error
+
+
+@router.patch("/services/{service_id}", response_model=ServiceRead)
+async def update_service_route(
+    service_id: UUID,
+    payload: ServiceUpdate,
+    session: AsyncSession = Depends(get_db),
+    _current_user=Depends(require_permission(SERVICE_MANAGE_PERMISSION)),
+) -> ServiceRead:
+    try:
+        service = await update_service(
+            session,
+            service_id,
+            name=_field_or_unset(payload, "name"),
+            description=_field_or_unset(payload, "description"),
+            permission_config_path=_field_or_unset(payload, "permission_config_path"),
+        )
+        await session.commit()
+        return service
+    except (LookupError, ValueError) as error:
+        await session.rollback()
+        raise _error_response(error) from error
+
+
+@router.patch("/services/{service_id}/active", response_model=ServiceRead)
+async def set_service_active_route(
+    service_id: UUID,
+    payload: ServiceActiveUpdate,
+    session: AsyncSession = Depends(get_db),
+    _current_user=Depends(require_permission(SERVICE_MANAGE_PERMISSION)),
+) -> ServiceRead:
+    try:
+        service = await set_service_active(session, service_id, payload.active)
+        await session.commit()
+        return service
+    except LookupError as error:
+        await session.rollback()
+        raise _error_response(error) from error
+
+
+@router.get("/services/{service_id}/permissions", response_model=list[PermissionRead])
+async def service_permissions_route(
+    service_id: UUID,
+    active: bool | None = Query(default=None),
+    session: AsyncSession = Depends(get_db),
+    _current_user=Depends(require_permission(SERVICE_MANAGE_PERMISSION)),
+) -> list[PermissionRead]:
+    try:
+        permissions = await list_service_permissions(session, service_id, include_inactive=True)
+        if active is not None:
+            permissions = [permission for permission in permissions if permission.is_active is active]
+        return permissions
+    except LookupError as error:
+        raise _error_response(error) from error
+
+
+@router.post("/services/{service_id}/synchronize", response_model=list[PermissionRead])
+async def synchronize_service_route(
+    service_id: UUID,
+    session: AsyncSession = Depends(get_db),
+    _current_user=Depends(require_permission(SERVICE_MANAGE_PERMISSION)),
+) -> list[PermissionRead]:
+    try:
+        service = await get_service(session, service_id)
+        permissions = await synchronize_permissions(session, service)
+        await session.commit()
+        return permissions
+    except (LookupError, ValueError, OSError, SyntaxError) as error:
+        await session.rollback()
+        raise _error_response(error if isinstance(error, (LookupError, ValueError)) else ValueError(str(error))) from error
+
+
+@router.put("/users/{user_id}/role", response_model=UserRoleRead)
+async def assign_user_role_route(
+    user_id: UUID,
+    payload: UserRoleAssignment,
+    session: AsyncSession = Depends(get_db),
+    _current_user=Depends(require_permission(USER_ROLE_MANAGE_PERMISSION)),
+) -> UserRoleRead:
+    if user_id != payload.user_id:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="User IDs do not match")
+    try:
+        assignment = await assign_role(session, user_id, payload.role_id)
+        await session.commit()
+        return assignment
+    except LookupError as error:
+        await session.rollback()
+        raise _error_response(error) from error
+
+
+@router.get("/users/{user_id}/role", response_model=UserRoleRead | None)
+async def get_user_role_route(
+    user_id: UUID,
+    session: AsyncSession = Depends(get_db),
+    _current_user=Depends(require_permission(USER_ROLE_MANAGE_PERMISSION)),
+) -> UserRoleRead | None:
+    return await get_user_role(session, user_id)
+
+
+@router.delete("/users/{user_id}/role", status_code=status.HTTP_204_NO_CONTENT)
+async def remove_user_role_route(
+    user_id: UUID,
+    session: AsyncSession = Depends(get_db),
+    _current_user=Depends(require_permission(USER_ROLE_MANAGE_PERMISSION)),
+) -> None:
+    await remove_role(session, user_id)
+    await session.commit()
+
+
+@router.get("/roles/{role_id}/users", response_model=list[UserRoleRead])
+async def role_users_route(
+    role_id: UUID,
+    session: AsyncSession = Depends(get_db),
+    _current_user=Depends(require_permission(USER_ROLE_MANAGE_PERMISSION)),
+) -> list[UserRoleRead]:
+    try:
+        return await list_role_users(session, role_id)
+    except LookupError as error:
+        raise _error_response(error) from error
+
+
+@router.put("/roles/{role_id}/permissions/{permission_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def assign_permission_route(
+    role_id: UUID,
+    permission_id: UUID,
+    session: AsyncSession = Depends(get_db),
+    current_user=Depends(require_permission(ROLE_MANAGE_PERMISSION)),
+) -> None:
+    try:
+        await assign_permission(session, role_id, permission_id)
+        await session.commit()
+    except (LookupError, ValueError) as error:
+        await session.rollback()
+        raise _error_response(error) from error
+
+
+@router.delete("/roles/{role_id}/permissions/{permission_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def remove_permission_route(
+    role_id: UUID,
+    permission_id: UUID,
+    session: AsyncSession = Depends(get_db),
+    current_user=Depends(require_permission(ROLE_MANAGE_PERMISSION)),
+) -> None:
+    await remove_permission(session, role_id, permission_id)
+    await session.commit()
+
+
+@router.patch("/roles/{role_id}", response_model=RoleRead)
+async def update_role_route(
+    role_id: UUID,
+    payload: RoleUpdate,
+    session: AsyncSession = Depends(get_db),
+    current_user=Depends(require_permission(ROLE_MANAGE_PERMISSION)),
+) -> RoleRead:
+    try:
+        role = await update_role(
+            session,
+            role_id,
+            name=_field_or_unset(payload, "name"),
+            description=_field_or_unset(payload, "description"),
+        )
+        await session.commit()
+        return role
+    except (LookupError, ValueError) as error:
+        await session.rollback()
+        raise _error_response(error) from error
+
+
+@router.post("/roles/{role_id}/clone", response_model=RoleRead, status_code=status.HTTP_201_CREATED)
+async def clone_role_route(
+    role_id: UUID,
+    payload: RoleCreate,
+    session: AsyncSession = Depends(get_db),
+    _current_user=Depends(require_permission(ROLE_MANAGE_PERMISSION)),
+) -> RoleRead:
+    try:
+        role = await clone_role(session, role_id, payload.name, payload.description)
+        await session.commit()
+        return role
+    except (LookupError, ValueError) as error:
+        await session.rollback()
+        raise _error_response(error) from error
+
+
+@router.delete("/roles/{role_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_role_route(
+    role_id: UUID,
+    session: AsyncSession = Depends(get_db),
+    current_user=Depends(require_permission(ROLE_MANAGE_PERMISSION)),
+) -> None:
+    try:
+        await delete_role(session, role_id)
+        await session.commit()
+    except (LookupError, ValueError) as error:
+        await session.rollback()
+        raise _error_response(error) from error

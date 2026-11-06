@@ -1,0 +1,551 @@
+# Access Control Module API Contract
+
+This document describes the current ACM HTTP API and the reusable Python
+functions exported by the project.
+
+## Conventions
+
+- Base URL: `/access-control`
+- Content type: `application/json` for requests and responses.
+- All UUIDs are serialized as strings.
+- `204 No Content` responses have an empty body.
+- Administrative routes require a verified Auth identity through
+  `get_current_user` and the permission shown below.
+
+- Invalid UUIDs or invalid Pydantic payloads return `422 Unprocessable Entity`.
+- Missing records return `404 Not Found`.
+- Business-rule violations return `400 Bad Request`.
+- Failed authentication returns `401 Unauthorized`.
+- Failed authorization returns `403 Forbidden`.
+
+## Response models
+
+### `RoleRead`
+
+```json
+{
+  "id": "uuid",
+  "name": "Manager",
+  "description": "Management role",
+  "is_active": true,
+  "deleted_at": null
+}
+```
+
+### `PermissionRead`
+
+```json
+{
+  "id": "uuid",
+  "name": "tms.read.task",
+  "description": "Read tasks",
+  "service_id": "uuid",
+  "is_active": true,
+  "metadata_json": null
+}
+```
+
+### `ServiceRead`
+
+```json
+{
+  "id": "uuid",
+  "identifier": "tms",
+  "name": "Task Management System",
+  "description": "TMS authorization service",
+  "permission_config_path": "/opt/acm/permissions/tms.py",
+  "is_active": true,
+  "deleted_at": null
+}
+```
+
+### `UserRoleRead`
+
+```json
+{
+  "user_id": "uuid",
+  "role_id": "uuid",
+  "assigned_at": "2026-11-02T16:00:00Z"
+}
+```
+
+## Role routes
+
+### `POST /access-control/roles`
+
+Permission: `access_control.role.manage`
+
+Creates an active role.
+
+Request:
+
+```json
+{
+  "name": "Manager",
+  "description": "Management role"
+}
+```
+
+Response: `201 Created`, [`RoleRead`](#roleread).
+
+### `GET /access-control/roles`
+
+Permission: `access_control.role.manage`
+
+Lists active roles.
+
+Request body: none.
+
+Response: `200 OK`, an array of [`RoleRead`](#roleread).
+
+### `PATCH /access-control/roles/{role_id}`
+
+Permission: `access_control.role.manage`
+
+Updates role metadata.
+
+Request:
+
+```json
+{
+  "name": "Senior Manager",
+  "description": "Updated description"
+}
+```
+
+Both fields are optional. A supplied `null` description clears the
+description.
+
+Response: `200 OK`, [`RoleRead`](#roleread).
+
+### `POST /access-control/roles/{role_id}/clone`
+
+Permission: `access_control.role.manage`
+
+Creates a new role and copies the source role's permission assignments.
+
+Request:
+
+```json
+{
+  "name": "Manager Copy",
+  "description": "Copied role"
+}
+```
+
+Response: `201 Created`, [`RoleRead`](#roleread).
+
+### `DELETE /access-control/roles/{role_id}`
+
+Permission: `access_control.role.manage`
+
+Soft-deletes a role. Deletion is rejected if any user is assigned to it.
+
+Request body: none.
+
+Response: `204 No Content`.
+
+## Role-permission routes
+
+### `PUT /access-control/roles/{role_id}/permissions/{permission_id}`
+
+Permission: `access_control.role.manage`
+
+Assigns an active permission to an active role. Repeating the request is
+idempotent.
+
+Request body: none.
+
+Response: `204 No Content`.
+
+### `DELETE /access-control/roles/{role_id}/permissions/{permission_id}`
+
+Permission: `access_control.role.manage`
+
+Removes the role-permission relationship. The permission itself is not
+deleted.
+
+Request body: none.
+
+Response: `204 No Content`.
+
+## User-role routes
+
+### `PUT /access-control/users/{user_id}/role`
+
+Permission: `access_control.user_role.manage`
+
+Assigns or replaces the user's role. A user has at most one assignment.
+The role must be active.
+
+Request:
+
+```json
+{
+  "user_id": "uuid",
+  "role_id": "uuid"
+}
+```
+
+The path `user_id` and payload `user_id` must match.
+
+Response: `200 OK`, [`UserRoleRead`](#userroleread).
+
+### `GET /access-control/users/{user_id}/role`
+
+Permission: `access_control.user_role.manage`
+
+Returns the user's active role assignment.
+
+Request body: none.
+
+Response: `200 OK`, [`UserRoleRead`](#userroleread), or `null` when no
+assignment exists.
+
+### `DELETE /access-control/users/{user_id}/role`
+
+Permission: `access_control.user_role.manage`
+
+Removes the user's role association.
+
+Request body: none.
+
+Response: `204 No Content`.
+
+### `GET /access-control/roles/{role_id}/users`
+
+Permission: `access_control.user_role.manage`
+
+Lists user assignments for an active role.
+
+Request body: none.
+
+Response: `200 OK`, an array of [`UserRoleRead`](#userroleread).
+
+## Permission routes
+
+### `GET /access-control/permissions`
+
+Permission: `access_control.permission.manage`
+
+Lists permissions. Optional query parameters:
+
+- `service_id`: filter by owning service UUID.
+- `active`: `true` or `false`, filter by permission lifecycle state.
+
+Example:
+
+```text
+/access-control/permissions?service_id=<uuid>&active=true
+```
+
+Response: `200 OK`, an array of [`PermissionRead`](#permissionread).
+
+### `GET /access-control/permissions/{permission_id}`
+
+Permission: `access_control.permission.manage`
+
+Returns one permission.
+
+Request body: none.
+
+Response: `200 OK`, [`PermissionRead`](#permissionread).
+
+### `GET /access-control/permissions/{permission_id}/roles`
+
+Permission: `access_control.permission.manage`
+
+Lists roles containing the permission, including inactive roles if they still
+retain the relationship.
+
+Request body: none.
+
+Response: `200 OK`, an array of [`RoleRead`](#roleread).
+
+Permission definitions cannot be created manually through the API. They must
+come from a trusted service configuration file.
+
+## Service routes
+
+### `POST /access-control/services`
+
+Permission: `access_control.service.manage`
+
+Registers a service or reactivates/updates an existing service identifier.
+The configuration path must be an existing `.py` file under
+`PERMISSION_CONFIG_ROOT`.
+
+Request:
+
+```json
+{
+  "identifier": "tms",
+  "name": "Task Management System",
+  "description": "TMS authorization service",
+  "permission_config_path": "/opt/acm/permissions/tms.py"
+}
+```
+
+Response: `201 Created`, [`ServiceRead`](#serviceread).
+
+### `GET /access-control/services`
+
+Permission: `access_control.service.manage`
+
+Lists active services.
+
+Request body: none.
+
+Response: `200 OK`, an array of [`ServiceRead`](#serviceread).
+
+### `GET /access-control/services/{service_id}`
+
+Permission: `access_control.service.manage`
+
+Returns one active service.
+
+Request body: none.
+
+Response: `200 OK`, [`ServiceRead`](#serviceread).
+
+### `PATCH /access-control/services/{service_id}`
+
+Permission: `access_control.service.manage`
+
+Updates service metadata and, optionally, its trusted permission-file path.
+
+Request:
+
+```json
+{
+  "name": "Updated TMS",
+  "description": "Updated description",
+  "permission_config_path": "/opt/acm/permissions/tms.py"
+}
+```
+
+All fields are optional. The path must remain under
+`PERMISSION_CONFIG_ROOT` and point to an existing Python file.
+
+Response: `200 OK`, [`ServiceRead`](#serviceread).
+
+### `PATCH /access-control/services/{service_id}/active`
+
+Permission: `access_control.service.manage`
+
+Activates or deactivates a service. Deactivating a service immediately
+prevents all of its permissions from authorizing requests.
+
+Request:
+
+```json
+{
+  "active": false
+}
+```
+
+Response: `200 OK`, [`ServiceRead`](#serviceread).
+
+### `GET /access-control/services/{service_id}/permissions`
+
+Permission: `access_control.service.manage`
+
+Lists permissions owned by a service.
+
+Optional query parameter:
+
+- `active=true`: return only active permissions.
+- omitted or `active=false`: return all permissions, including inactive ones.
+
+Response: `200 OK`, an array of [`PermissionRead`](#permissionread).
+
+### `POST /access-control/services/{service_id}/synchronize`
+
+Permission: `access_control.service.manage`
+
+Reads `add_permission("name", "description")` declarations from the trusted
+configuration file using AST parsing. It creates new permissions, reactivates
+existing declarations, updates descriptions, and marks omitted permissions
+inactive without deleting role relationships.
+
+Request body: none.
+
+Response: `200 OK`, an array of synchronized [`PermissionRead`](#permissionread).
+
+A file read, syntax, validation, or ownership failure rolls back the
+transaction and does not intentionally deactivate existing permissions.
+
+
+## Python service functions
+
+All database service functions are asynchronous and receive an
+`AsyncSession`.
+
+### Access and authorization
+
+```python
+from app.services import (
+    check_permission,
+    check_permissions,
+    get_role_permissions,
+    require_permission,
+)
+```
+
+- `check_permission(session, user_id_or_role, permission) -> bool`
+  checks one active permission for a user UUID or loaded `Role`.
+- `check_permissions(session, user_id, permissions, condition="ALL") -> bool`
+  checks multiple permissions using `ANY` or `ALL`.
+- `get_role_permissions(session, role) -> set[str]` returns active permissions
+  for an active role.
+- `require_permission(permission_or_permissions, condition="ALL")` returns a
+  FastAPI dependency for ACM's local database-backed routes.
+
+Example:
+
+```python
+from fastapi import Depends
+from app.services import require_permission
+
+@router.get("/reports")
+async def reports(
+    current_user=Depends(require_permission("tms.read.report")),
+):
+    return {"ok": True}
+```
+
+### Roles
+
+```python
+from app.services import (
+    assign_permission,
+    assign_role,
+    clone_role,
+    create_role,
+    delete_role,
+    get_user_role,
+    list_role_users,
+    list_roles,
+    remove_permission,
+    remove_role,
+    update_role,
+)
+```
+
+- `create_role(session, name, description=None) -> Role`
+- `update_role(session, role_id, name=None, description=None) -> Role`
+- `clone_role(session, role_id, name, description=None) -> Role`
+- `delete_role(session, role_id) -> None` performs a soft delete and rejects
+  assigned roles.
+- `list_roles(session, include_inactive=False) -> list[Role]`
+- `assign_permission(session, role_id, permission_id) -> None`
+- `remove_permission(session, role_id, permission_id) -> None`
+- `assign_role(session, user_id, role_id) -> UserRole` creates or replaces
+  the user's single assignment.
+- `get_user_role(session, user_id) -> UserRole | None`
+- `list_role_users(session, role_id) -> list[UserRole]`
+- `remove_role(session, user_id) -> None`
+
+Call `session.commit()` after successful service operations when using them
+outside the HTTP routes.
+
+### Permissions and synchronization
+
+```python
+from app.services import (
+    get_permission,
+    list_permission_roles,
+    list_permissions,
+    load_permission_config,
+    register_permissions,
+    synchronize_permissions,
+)
+```
+
+- `validate_permission_name(name) -> str` validates a normalized permission
+  name.
+- `load_permission_config(path) -> list[tuple[str, str | None]]` parses
+  literal `add_permission` calls without executing the file.
+- `register_permissions(session, service, permissions) -> list[Permission]`
+  registers active permissions for the owning service.
+- `synchronize_permissions(session, service) -> list[Permission]` applies
+  configuration lifecycle changes.
+- `list_permissions(session, service_id=None, active=None) -> list[Permission]`
+  supports service and lifecycle filtering.
+- `get_permission(session, permission_id) -> Permission`
+- `list_permission_roles(session, permission_id) -> list[Role]`
+
+Example synchronization:
+
+```python
+service = await get_service(session, service_id)
+permissions = await synchronize_permissions(session, service)
+await session.commit()
+```
+
+### Services
+
+```python
+from app.services import (
+    get_service,
+    list_service_permissions,
+    list_services,
+    register_service,
+    set_service_active,
+    update_service,
+)
+```
+
+- `register_service(session, identifier, name, permission_config_path,
+  description=None) -> Service`
+- `get_service(session, service_id) -> Service` returns active services only.
+- `update_service(session, service_id, name=None, description=None,
+  permission_config_path=None) -> Service`
+- `set_service_active(session, service_id, active) -> Service`
+- `list_services(session, include_inactive=False) -> list[Service]`
+- `list_service_permissions(session, service_id,
+  include_inactive=True) -> list[Permission]`
+
+## Reusable integration library
+
+### `add_permission`
+
+```python
+from app.integration import add_permission
+
+add_permission("tms.read.task", "Read tasks")
+```
+
+This records a service declaration for the application's configuration
+module. ACM synchronization remains the authority that persists permissions.
+
+
+### Auth integration
+
+```python
+from app.integration import assign_default_role, notify_user_deleted
+
+await assign_default_role(session, user_id, default_role_id)
+await notify_user_deleted(session, user_id)
+```
+
+- `assign_default_role` assigns and commits the default active role.
+- `notify_user_deleted` removes and commits the user's role association.
+- `AuthIntegration` documents the required `get_current_user` verified
+  identity interface.
+
+### Administrator bootstrap
+
+Bootstrap runs directly in the monolith:
+
+```python
+from app.services import bootstrap_administrator
+
+initialized = await bootstrap_administrator(session)
+```
+
+The function creates or reuses
+the ACM Administrator role, assigns registered ACM management permissions,
+and assigns the reserved all-zero UUID (`void`) only when it has no existing
+role assignment. Repeated calls return `False` without overwriting the
+existing administrator configuration.
