@@ -8,7 +8,13 @@ from os_acm.core.config import settings
 from os_acm.model import Permission, Role, RolePermission, Service, UserRole
 from os_acm.services import assign_role, bootstrap_administrator, create_role
 from os_acm.services.services import register_service_with_status
-from os_acm.services.bootstrap import ADMIN_PERMISSIONS, ADMIN_ROLE_NAME
+from os_acm.services.bootstrap import (
+    ADMIN_PERMISSIONS,
+    ADMIN_ROLE_NAME,
+    ACM_SERVICE_IDENTIFIER,
+    LEGACY_PERMISSION_MIGRATIONS,
+    migrate_legacy_acm_permission_grants,
+)
 
 
 @pytest.mark.asyncio
@@ -72,6 +78,58 @@ async def test_bootstrap_requires_registered_administrator_permissions(session):
     await session.rollback()
     assert (await session.scalars(select(Role))).all() == []
     assert (await session.scalars(select(UserRole))).all() == []
+
+
+@pytest.mark.asyncio
+async def test_legacy_acm_grants_expand_to_route_permissions_idempotently(session):
+    service = Service(
+        identifier=ACM_SERVICE_IDENTIFIER,
+        name="Access Control",
+        permission_config_path="unused.py",
+    )
+    permission_names = set(ADMIN_PERMISSIONS) | set(LEGACY_PERMISSION_MIGRATIONS)
+    permissions = {
+        name: Permission(name=name, service=service)
+        for name in permission_names
+    }
+    role = Role(name="Legacy administrator")
+    session.add_all([service, role, *permissions.values()])
+    await session.flush()
+
+    legacy_names = (
+        "access_control.role.manage",
+        "access_control.service.manage",
+    )
+    session.add_all(
+        [
+            RolePermission(
+                role_id=role.id,
+                permission_id=permissions[name].id,
+            )
+            for name in legacy_names
+        ]
+    )
+    await session.flush()
+
+    await migrate_legacy_acm_permission_grants(session, service)
+    await migrate_legacy_acm_permission_grants(session, service)
+
+    assigned_names = set(
+        (
+            await session.scalars(
+                select(Permission.name)
+                .join(
+                    RolePermission,
+                    RolePermission.permission_id == Permission.id,
+                )
+                .where(RolePermission.role_id == role.id)
+            )
+        ).all()
+    )
+    expected_names = set()
+    for name in legacy_names:
+        expected_names.update(LEGACY_PERMISSION_MIGRATIONS[name])
+    assert assigned_names == expected_names
 
 
 @pytest.mark.asyncio

@@ -53,7 +53,13 @@ async def test_empty_database_bootstraps_acm_for_verified_auth_identity(
     )
 
     assert initialized is True
-    assert await _counts(session_factory) == (1, 4, 1, 4, 1)
+    assert await _counts(session_factory) == (
+        1,
+        len(bootstrap.ADMIN_PERMISSIONS),
+        1,
+        len(bootstrap.ADMIN_PERMISSIONS),
+        1,
+    )
     async with session_factory() as session:
         assignment = await session.get(UserRole, user_id)
         role = await session.get(Role, assignment.role_id)
@@ -188,7 +194,14 @@ async def test_exact_completed_state_is_a_safe_no_op_on_rerun(
         user_id,
         session_factory=session_factory,
     ) is False
-    assert await _counts(session_factory) == before == (1, 4, 1, 4, 1)
+    expected_counts = (
+        1,
+        len(bootstrap.ADMIN_PERMISSIONS),
+        1,
+        len(bootstrap.ADMIN_PERMISSIONS),
+        1,
+    )
+    assert await _counts(session_factory) == before == expected_counts
 
 
 def test_command_requires_explicit_user_id():

@@ -73,7 +73,7 @@ functions exported by the project.
 
 ### `POST /access-control/roles`
 
-Permission: `access_control.role.manage`
+Permission: `access_control.role.create`
 
 Creates an active role.
 
@@ -90,7 +90,7 @@ Response: `201 Created`, [`RoleRead`](#roleread).
 
 ### `GET /access-control/roles`
 
-Permission: `access_control.role.manage`
+Permission: `access_control.role.list`
 
 Lists active roles.
 
@@ -100,7 +100,7 @@ Response: `200 OK`, an array of [`RoleRead`](#roleread).
 
 ### `PATCH /access-control/roles/{role_id}`
 
-Permission: `access_control.role.manage`
+Permission: `access_control.role.update`
 
 Updates role metadata.
 
@@ -120,7 +120,7 @@ Response: `200 OK`, [`RoleRead`](#roleread).
 
 ### `POST /access-control/roles/{role_id}/clone`
 
-Permission: `access_control.role.manage`
+Permission: `access_control.role.clone`
 
 Creates a new role and copies the source role's permission assignments.
 
@@ -137,7 +137,7 @@ Response: `201 Created`, [`RoleRead`](#roleread).
 
 ### `DELETE /access-control/roles/{role_id}`
 
-Permission: `access_control.role.manage`
+Permission: `access_control.role.delete`
 
 Soft-deletes a role. Deletion is rejected if any user is assigned to it.
 
@@ -149,7 +149,7 @@ Response: `204 No Content`.
 
 ### `PUT /access-control/roles/{role_id}/permissions/{permission_id}`
 
-Permission: `access_control.role.manage`
+Permission: `access_control.role.permission.assign`
 
 Assigns an active permission to an active role. Repeating the request is
 idempotent.
@@ -160,7 +160,7 @@ Response: `204 No Content`.
 
 ### `DELETE /access-control/roles/{role_id}/permissions/{permission_id}`
 
-Permission: `access_control.role.manage`
+Permission: `access_control.role.permission.remove`
 
 Removes the role-permission relationship. The permission itself is not
 deleted. The role must be active, the permission must exist, and the
@@ -174,7 +174,7 @@ Response: `204 No Content`.
 
 ### `PUT /access-control/users/{user_id}/role`
 
-Permission: `access_control.user_role.manage`
+Permission: `access_control.user_role.assign`
 
 Assigns or replaces the user's role. A user has at most one assignment.
 The role must be active, and the path UUID must resolve to an existing active
@@ -195,7 +195,7 @@ Response: `200 OK`, [`UserRoleRead`](#userroleread).
 
 ### `GET /access-control/users/{user_id}/role`
 
-Permission: `access_control.user_role.manage`
+Permission: `access_control.user_role.read`
 
 Returns the user's active role assignment.
 
@@ -206,7 +206,7 @@ assignment exists.
 
 ### `DELETE /access-control/users/{user_id}/role`
 
-Permission: `access_control.user_role.manage`
+Permission: `access_control.user_role.remove`
 
 Removes the user's role association.
 
@@ -216,7 +216,7 @@ Response: `204 No Content`.
 
 ### `GET /access-control/roles/{role_id}/users`
 
-Permission: `access_control.user_role.manage`
+Permission: `access_control.role.users.list`
 
 Lists user assignments for an active role.
 
@@ -228,7 +228,7 @@ Response: `200 OK`, an array of [`UserRoleRead`](#userroleread).
 
 ### `GET /access-control/permissions`
 
-Permission: `access_control.permission.manage`
+Permission: `access_control.permission.list`
 
 Lists permissions. Optional query parameters:
 
@@ -245,7 +245,7 @@ Response: `200 OK`, an array of [`PermissionRead`](#permissionread).
 
 ### `GET /access-control/permissions/{permission_id}`
 
-Permission: `access_control.permission.manage`
+Permission: `access_control.permission.read`
 
 Returns one permission.
 
@@ -255,7 +255,7 @@ Response: `200 OK`, [`PermissionRead`](#permissionread).
 
 ### `GET /access-control/permissions/{permission_id}/roles`
 
-Permission: `access_control.permission.manage`
+Permission: `access_control.permission.roles.list`
 
 Lists roles containing the permission, including inactive roles if they still
 retain the relationship.
@@ -271,7 +271,7 @@ come from a trusted service configuration file.
 
 ### `POST /access-control/services`
 
-Permission: `access_control.service.manage`
+Permission: `access_control.service.create`
 
 Registers a service or reactivates/updates an existing service identifier.
 The configuration path must be an existing `.py` file under
@@ -293,7 +293,7 @@ service is updated or reactivated. Both responses use [`ServiceRead`](#servicere
 
 ### `GET /access-control/services`
 
-Permission: `access_control.service.manage`
+Permission: `access_control.service.list`
 
 Lists active services.
 
@@ -303,7 +303,7 @@ Response: `200 OK`, an array of [`ServiceRead`](#serviceread).
 
 ### `GET /access-control/services/{service_id}`
 
-Permission: `access_control.service.manage`
+Permission: `access_control.service.read`
 
 Returns one active service.
 
@@ -313,7 +313,7 @@ Response: `200 OK`, [`ServiceRead`](#serviceread).
 
 ### `PATCH /access-control/services/{service_id}`
 
-Permission: `access_control.service.manage`
+Permission: `access_control.service.update`
 
 Updates service metadata and, optionally, its trusted permission-file path.
 
@@ -334,7 +334,7 @@ Response: `200 OK`, [`ServiceRead`](#serviceread).
 
 ### `PATCH /access-control/services/{service_id}/active`
 
-Permission: `access_control.service.manage`
+Permission: `access_control.service.active.update`
 
 Activates or deactivates a service. Deactivating a service immediately
 prevents all of its permissions from authorizing requests.
@@ -351,7 +351,7 @@ Response: `200 OK`, [`ServiceRead`](#serviceread).
 
 ### `GET /access-control/services/{service_id}/permissions`
 
-Permission: `access_control.service.manage`
+Permission: `access_control.service.permissions.list`
 
 Lists permissions owned by a service.
 
@@ -364,12 +364,19 @@ Response: `200 OK`, an array of [`PermissionRead`](#permissionread).
 
 ### `POST /access-control/services/{service_id}/synchronize`
 
-Permission: `access_control.service.manage`
+Permission: `access_control.service.permissions.synchronize`
 
 Reads `add_permission("name", "description")` declarations from the trusted
 configuration file using AST parsing. It creates new permissions, reactivates
 existing declarations, updates descriptions, and marks omitted permissions
 inactive without deleting role relationships.
+
+On the first ACM permission synchronization after upgrading from the former
+area-level `*.manage` permissions, existing role grants are copied to all
+corresponding route-specific permissions in the same transaction that
+deactivates the old permissions and removes their obsolete role links. The
+synchronization route temporarily accepts `access_control.service.manage` to
+allow that upgrade.
 
 Request body: none.
 

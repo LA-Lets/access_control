@@ -1,11 +1,16 @@
+from pathlib import Path
+from inspect import getclosurevars
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException, Response
+from fastapi.routing import APIRoute
 
 from os_acm.routes import access_control as routes
+from os_acm.routes.access_control import router
 from os_acm.schema import ServiceCreate, UserRoleAssignment
+from os_acm.services.permissions import load_permission_config
 
 
 class FakeSession:
@@ -18,6 +23,46 @@ class FakeSession:
 
     async def rollback(self):
         self.rolled_back = True
+
+
+def test_each_access_control_route_has_a_distinct_declared_permission():
+    api_routes = [
+        route for route in router.routes if isinstance(route, APIRoute)
+    ]
+    required_permissions = []
+
+    for route in api_routes:
+        permission_dependencies = [
+            dependency
+            for dependency in route.dependant.dependencies
+            if dependency.name in {"current_user", "_current_user"}
+        ]
+        assert len(permission_dependencies) == 1
+        required = getclosurevars(
+            permission_dependencies[0].call
+        ).nonlocals["permission"]
+        route_permissions = [required] if isinstance(required, str) else list(required)
+        if route.path.endswith("/synchronize"):
+            assert route_permissions == [
+                routes.SERVICE_PERMISSIONS_SYNCHRONIZE_PERMISSION,
+                routes.LEGACY_SERVICE_MANAGE_PERMISSION,
+            ]
+        else:
+            assert len(route_permissions) == 1
+        required_permissions.append(route_permissions[0])
+
+    permission_file = (
+        Path(__file__).parents[1]
+        / "os_acm"
+        / "integration"
+        / "acm_permissions.py"
+    )
+    declared_names = {
+        name for name, _ in load_permission_config(str(permission_file))
+    }
+    assert len(required_permissions) == len(api_routes)
+    assert len(set(required_permissions)) == len(required_permissions)
+    assert set(required_permissions) == declared_names
 
 
 @pytest.mark.asyncio

@@ -36,6 +36,10 @@ from os_acm.services.roles import (
     remove_role,
     update_role,
 )
+from os_acm.services.bootstrap import (
+    ACM_SERVICE_IDENTIFIER,
+    migrate_legacy_acm_permission_grants,
+)
 from os_acm.services.services import (
     get_service,
     list_service_permissions,
@@ -46,10 +50,30 @@ from os_acm.services.services import (
 )
 
 router = APIRouter(prefix="/access-control", tags=["access-control"])
-ROLE_MANAGE_PERMISSION = "access_control.role.manage"
-USER_ROLE_MANAGE_PERMISSION = "access_control.user_role.manage"
-PERMISSION_MANAGE_PERMISSION = "access_control.permission.manage"
-SERVICE_MANAGE_PERMISSION = "access_control.service.manage"
+ROLE_CREATE_PERMISSION = "access_control.role.create"
+ROLE_LIST_PERMISSION = "access_control.role.list"
+ROLE_UPDATE_PERMISSION = "access_control.role.update"
+ROLE_CLONE_PERMISSION = "access_control.role.clone"
+ROLE_DELETE_PERMISSION = "access_control.role.delete"
+ROLE_PERMISSION_ASSIGN_PERMISSION = "access_control.role.permission.assign"
+ROLE_PERMISSION_REMOVE_PERMISSION = "access_control.role.permission.remove"
+PERMISSION_LIST_PERMISSION = "access_control.permission.list"
+PERMISSION_READ_PERMISSION = "access_control.permission.read"
+PERMISSION_ROLES_LIST_PERMISSION = "access_control.permission.roles.list"
+SERVICE_CREATE_PERMISSION = "access_control.service.create"
+SERVICE_LIST_PERMISSION = "access_control.service.list"
+SERVICE_READ_PERMISSION = "access_control.service.read"
+SERVICE_UPDATE_PERMISSION = "access_control.service.update"
+SERVICE_ACTIVE_UPDATE_PERMISSION = "access_control.service.active.update"
+SERVICE_PERMISSIONS_LIST_PERMISSION = "access_control.service.permissions.list"
+SERVICE_PERMISSIONS_SYNCHRONIZE_PERMISSION = (
+    "access_control.service.permissions.synchronize"
+)
+LEGACY_SERVICE_MANAGE_PERMISSION = "access_control.service.manage"
+USER_ROLE_ASSIGN_PERMISSION = "access_control.user_role.assign"
+USER_ROLE_READ_PERMISSION = "access_control.user_role.read"
+USER_ROLE_REMOVE_PERMISSION = "access_control.user_role.remove"
+ROLE_USERS_LIST_PERMISSION = "access_control.role.users.list"
 _UNSET = object()
 
 
@@ -66,7 +90,7 @@ def _error_response(error: LookupError | ValueError) -> HTTPException:
 async def create_role_route(
     payload: RoleCreate,
     session: AsyncSession = Depends(get_db),
-    current_user=Depends(require_permission(ROLE_MANAGE_PERMISSION)),
+    current_user=Depends(require_permission(ROLE_CREATE_PERMISSION)),
 ) -> RoleRead:
     try:
         role = await create_role(
@@ -82,7 +106,7 @@ async def create_role_route(
 @router.get("/roles", response_model=list[RoleRead])
 async def list_roles_route(
     session: AsyncSession = Depends(get_db),
-    _current_user=Depends(require_permission(ROLE_MANAGE_PERMISSION)),
+    _current_user=Depends(require_permission(ROLE_LIST_PERMISSION)),
 ) -> list[RoleRead]:
     return await list_roles(session)
 
@@ -92,7 +116,7 @@ async def list_permissions_route(
     service_id: UUID | None = Query(default=None),
     active: bool | None = Query(default=None),
     session: AsyncSession = Depends(get_db),
-    _current_user=Depends(require_permission(PERMISSION_MANAGE_PERMISSION)),
+    _current_user=Depends(require_permission(PERMISSION_LIST_PERMISSION)),
 ) -> list[PermissionRead]:
     return await list_permissions(session, service_id=service_id, active=active)
 
@@ -101,7 +125,7 @@ async def list_permissions_route(
 async def get_permission_route(
     permission_id: UUID,
     session: AsyncSession = Depends(get_db),
-    _current_user=Depends(require_permission(PERMISSION_MANAGE_PERMISSION)),
+    _current_user=Depends(require_permission(PERMISSION_READ_PERMISSION)),
 ) -> PermissionRead:
     try:
         return await get_permission(session, permission_id)
@@ -113,7 +137,7 @@ async def get_permission_route(
 async def permission_roles_route(
     permission_id: UUID,
     session: AsyncSession = Depends(get_db),
-    _current_user=Depends(require_permission(PERMISSION_MANAGE_PERMISSION)),
+    _current_user=Depends(require_permission(PERMISSION_ROLES_LIST_PERMISSION)),
 ) -> list[RoleRead]:
     try:
         return await list_permission_roles(session, permission_id)
@@ -126,7 +150,7 @@ async def register_service_route(
     payload: ServiceCreate,
     response: Response,
     session: AsyncSession = Depends(get_db),
-    _current_user=Depends(require_permission(SERVICE_MANAGE_PERMISSION)),
+    _current_user=Depends(require_permission(SERVICE_CREATE_PERMISSION)),
 ) -> ServiceRead:
     try:
         service, created = await register_service_with_status(
@@ -149,7 +173,7 @@ async def register_service_route(
 @router.get("/services", response_model=list[ServiceRead])
 async def list_services_route(
     session: AsyncSession = Depends(get_db),
-    _current_user=Depends(require_permission(SERVICE_MANAGE_PERMISSION)),
+    _current_user=Depends(require_permission(SERVICE_LIST_PERMISSION)),
 ) -> list[ServiceRead]:
     return await list_services(session)
 
@@ -158,7 +182,7 @@ async def list_services_route(
 async def get_service_route(
     service_id: UUID,
     session: AsyncSession = Depends(get_db),
-    _current_user=Depends(require_permission(SERVICE_MANAGE_PERMISSION)),
+    _current_user=Depends(require_permission(SERVICE_READ_PERMISSION)),
 ) -> ServiceRead:
     try:
         return await get_service(session, service_id)
@@ -171,7 +195,7 @@ async def update_service_route(
     service_id: UUID,
     payload: ServiceUpdate,
     session: AsyncSession = Depends(get_db),
-    _current_user=Depends(require_permission(SERVICE_MANAGE_PERMISSION)),
+    _current_user=Depends(require_permission(SERVICE_UPDATE_PERMISSION)),
 ) -> ServiceRead:
     try:
         service = await update_service(
@@ -193,7 +217,7 @@ async def set_service_active_route(
     service_id: UUID,
     payload: ServiceActiveUpdate,
     session: AsyncSession = Depends(get_db),
-    _current_user=Depends(require_permission(SERVICE_MANAGE_PERMISSION)),
+    _current_user=Depends(require_permission(SERVICE_ACTIVE_UPDATE_PERMISSION)),
 ) -> ServiceRead:
     try:
         service = await set_service_active(session, service_id, payload.active)
@@ -209,7 +233,7 @@ async def service_permissions_route(
     service_id: UUID,
     active: bool | None = Query(default=None),
     session: AsyncSession = Depends(get_db),
-    _current_user=Depends(require_permission(SERVICE_MANAGE_PERMISSION)),
+    _current_user=Depends(require_permission(SERVICE_PERMISSIONS_LIST_PERMISSION)),
 ) -> list[PermissionRead]:
     try:
         permissions = await list_service_permissions(session, service_id, include_inactive=True)
@@ -224,11 +248,21 @@ async def service_permissions_route(
 async def synchronize_service_route(
     service_id: UUID,
     session: AsyncSession = Depends(get_db),
-    _current_user=Depends(require_permission(SERVICE_MANAGE_PERMISSION)),
+    _current_user=Depends(
+        require_permission(
+            [
+                SERVICE_PERMISSIONS_SYNCHRONIZE_PERMISSION,
+                LEGACY_SERVICE_MANAGE_PERMISSION,
+            ],
+            condition="ANY",
+        )
+    ),
 ) -> list[PermissionRead]:
     try:
         service = await get_service(session, service_id)
         permissions = await synchronize_permissions(session, service)
+        if service.identifier == ACM_SERVICE_IDENTIFIER:
+            await migrate_legacy_acm_permission_grants(session, service)
         await session.commit()
         return permissions
     except (LookupError, ValueError, OSError, SyntaxError) as error:
@@ -241,7 +275,7 @@ async def assign_user_role_route(
     user_id: UUID,
     payload: UserRoleAssignment,
     session: AsyncSession = Depends(get_db),
-    _current_user=Depends(require_permission(USER_ROLE_MANAGE_PERMISSION)),
+    _current_user=Depends(require_permission(USER_ROLE_ASSIGN_PERMISSION)),
 ) -> UserRoleRead:
     if user_id != payload.user_id:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="User IDs do not match")
@@ -259,7 +293,7 @@ async def assign_user_role_route(
 async def get_user_role_route(
     user_id: UUID,
     session: AsyncSession = Depends(get_db),
-    _current_user=Depends(require_permission(USER_ROLE_MANAGE_PERMISSION)),
+    _current_user=Depends(require_permission(USER_ROLE_READ_PERMISSION)),
 ) -> UserRoleRead | None:
     return await get_user_role(session, user_id)
 
@@ -268,7 +302,7 @@ async def get_user_role_route(
 async def remove_user_role_route(
     user_id: UUID,
     session: AsyncSession = Depends(get_db),
-    _current_user=Depends(require_permission(USER_ROLE_MANAGE_PERMISSION)),
+    _current_user=Depends(require_permission(USER_ROLE_REMOVE_PERMISSION)),
 ) -> None:
     await remove_role(session, user_id)
     await session.commit()
@@ -278,7 +312,7 @@ async def remove_user_role_route(
 async def role_users_route(
     role_id: UUID,
     session: AsyncSession = Depends(get_db),
-    _current_user=Depends(require_permission(USER_ROLE_MANAGE_PERMISSION)),
+    _current_user=Depends(require_permission(ROLE_USERS_LIST_PERMISSION)),
 ) -> list[UserRoleRead]:
     try:
         return await list_role_users(session, role_id)
@@ -291,7 +325,7 @@ async def assign_permission_route(
     role_id: UUID,
     permission_id: UUID,
     session: AsyncSession = Depends(get_db),
-    current_user=Depends(require_permission(ROLE_MANAGE_PERMISSION)),
+    current_user=Depends(require_permission(ROLE_PERMISSION_ASSIGN_PERMISSION)),
 ) -> None:
     try:
         await assign_permission(session, role_id, permission_id)
@@ -306,7 +340,7 @@ async def remove_permission_route(
     role_id: UUID,
     permission_id: UUID,
     session: AsyncSession = Depends(get_db),
-    current_user=Depends(require_permission(ROLE_MANAGE_PERMISSION)),
+    current_user=Depends(require_permission(ROLE_PERMISSION_REMOVE_PERMISSION)),
 ) -> None:
     try:
         await remove_permission(session, role_id, permission_id)
@@ -321,7 +355,7 @@ async def update_role_route(
     role_id: UUID,
     payload: RoleUpdate,
     session: AsyncSession = Depends(get_db),
-    current_user=Depends(require_permission(ROLE_MANAGE_PERMISSION)),
+    current_user=Depends(require_permission(ROLE_UPDATE_PERMISSION)),
 ) -> RoleRead:
     try:
         role = await update_role(
@@ -342,7 +376,7 @@ async def clone_role_route(
     role_id: UUID,
     payload: RoleCreate,
     session: AsyncSession = Depends(get_db),
-    _current_user=Depends(require_permission(ROLE_MANAGE_PERMISSION)),
+    _current_user=Depends(require_permission(ROLE_CLONE_PERMISSION)),
 ) -> RoleRead:
     try:
         role = await clone_role(session, role_id, payload.name, payload.description)
@@ -357,7 +391,7 @@ async def clone_role_route(
 async def delete_role_route(
     role_id: UUID,
     session: AsyncSession = Depends(get_db),
-    current_user=Depends(require_permission(ROLE_MANAGE_PERMISSION)),
+    current_user=Depends(require_permission(ROLE_DELETE_PERMISSION)),
 ) -> None:
     try:
         await delete_role(session, role_id)

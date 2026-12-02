@@ -193,18 +193,41 @@ permission declarations are in
 [`os_acm/integration/acm_permissions.py`](./os_acm/integration/acm_permissions.py):
 
 ```python
-add_permission("access_control.role.manage", "Manage ACM roles")
-add_permission("access_control.permission.manage", "Manage ACM permissions")
-add_permission("access_control.service.manage", "Manage ACM services")
-add_permission(
-    "access_control.user_role.manage",
-    "Manage ACM user-role assignments",
-)
+add_permission("access_control.role.create", "Create ACM roles")
+add_permission("access_control.role.list", "List ACM roles")
+add_permission("access_control.role.update", "Update ACM role metadata")
+add_permission("access_control.role.clone", "Clone ACM roles")
+add_permission("access_control.role.delete", "Delete ACM roles")
+add_permission("access_control.role.permission.assign", "Assign permissions to ACM roles")
+add_permission("access_control.role.permission.remove", "Remove permissions from ACM roles")
+add_permission("access_control.permission.list", "List ACM permissions")
+add_permission("access_control.permission.read", "Read an ACM permission")
+add_permission("access_control.permission.roles.list", "List roles containing an ACM permission")
+add_permission("access_control.service.create", "Register ACM services")
+add_permission("access_control.service.list", "List ACM services")
+add_permission("access_control.service.read", "Read an ACM service")
+add_permission("access_control.service.update", "Update ACM service metadata")
+add_permission("access_control.service.active.update", "Activate or deactivate ACM services")
+add_permission("access_control.service.permissions.list", "List permissions owned by an ACM service")
+add_permission("access_control.service.permissions.synchronize", "Synchronize permissions for an ACM service")
+add_permission("access_control.user_role.assign", "Assign an ACM role to a user")
+add_permission("access_control.user_role.read", "Read a user's ACM role")
+add_permission("access_control.user_role.remove", "Remove a user's ACM role")
+add_permission("access_control.role.users.list", "List users assigned to an ACM role")
 ```
 
 The first-install CLI below registers this file as the `access_control` service
-and synchronizes these four declarations. The file must be inside
+and synchronizes these route-specific declarations. The file must be inside
 `PERMISSION_CONFIG_ROOT`.
+
+Each ACM endpoint has its own permission. During the first synchronization
+after upgrading, grants on the former broad `*.manage` permissions are copied
+to the corresponding route-specific permissions in the same transaction that
+deactivates the old permissions and removes their obsolete role links. The
+service-synchronization route temporarily accepts the legacy
+`access_control.service.manage` grant so an existing administrator can perform
+this upgrade. Remove route-specific grants from roles as needed to apply least
+privilege after synchronization.
 
 The service registration payload is:
 
@@ -331,7 +354,7 @@ the source of truth; do not insert permissions directly into PostgreSQL.
 ### Step 10.2: Register the service
 
 Send the following request using an administrator identity with
-`access_control.service.manage`:
+`access_control.service.create`:
 
 ```bash
 curl -X POST http://localhost:8000/access-control/services \

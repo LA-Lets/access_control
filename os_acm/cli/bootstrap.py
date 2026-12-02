@@ -15,9 +15,12 @@ from os_acm.core.database import SessionFactory
 from os_acm.model import Permission, Role, RolePermission, Service, UserRole
 from os_acm.services import bootstrap_administrator, load_permission_config
 from os_acm.services import register_service, synchronize_permissions
-from os_acm.services.bootstrap import ADMIN_PERMISSIONS, ADMIN_ROLE_NAME
+from os_acm.services.bootstrap import (
+    ACM_SERVICE_IDENTIFIER,
+    ADMIN_PERMISSIONS,
+    ADMIN_ROLE_NAME,
+)
 
-ACM_SERVICE_IDENTIFIER = "access_control"
 ACM_SERVICE_NAME = "Access Control Module"
 ACM_SERVICE_DESCRIPTION = "ACM internal permissions"
 ADMIN_ROLE_DESCRIPTION = "ACM bootstrap administrator"
@@ -154,7 +157,7 @@ def _permission_configuration() -> tuple[Path, dict[str, str | None]]:
         or set(descriptions) != set(ADMIN_PERMISSIONS)
     ):
         raise BootstrapRefused(
-            "The ACM permission file must declare only the four ACM management permissions."
+            "The ACM permission file must declare exactly the ACM route permissions."
         )
     return permission_file, descriptions
 
