@@ -13,6 +13,10 @@ add_permission(
     "access_control.role.permission.remove",
     "Remove permissions from ACM roles",
 )
+add_permission(
+    "access_control.role.permissions.list",
+    "List permissions assigned to an ACM role",
+)
 add_permission("access_control.permission.list", "List ACM permissions")
 add_permission("access_control.permission.read", "Read an ACM permission")
 add_permission(

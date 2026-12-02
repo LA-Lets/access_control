@@ -29,6 +29,7 @@ from os_acm.services.roles import (
     clone_role,
     create_role,
     delete_role,
+    list_role_permissions,
     get_user_role,
     list_role_users,
     list_roles,
@@ -57,6 +58,7 @@ ROLE_CLONE_PERMISSION = "access_control.role.clone"
 ROLE_DELETE_PERMISSION = "access_control.role.delete"
 ROLE_PERMISSION_ASSIGN_PERMISSION = "access_control.role.permission.assign"
 ROLE_PERMISSION_REMOVE_PERMISSION = "access_control.role.permission.remove"
+ROLE_PERMISSIONS_LIST_PERMISSION = "access_control.role.permissions.list"
 PERMISSION_LIST_PERMISSION = "access_control.permission.list"
 PERMISSION_READ_PERMISSION = "access_control.permission.read"
 PERMISSION_ROLES_LIST_PERMISSION = "access_control.permission.roles.list"
@@ -347,6 +349,18 @@ async def remove_permission_route(
         await session.commit()
     except LookupError as error:
         await session.rollback()
+        raise _error_response(error) from error
+
+
+@router.get("/roles/{role_id}/permissions", response_model=list[PermissionRead])
+async def role_permissions_route(
+    role_id: UUID,
+    session: AsyncSession = Depends(get_db),
+    _current_user=Depends(require_permission(ROLE_PERMISSIONS_LIST_PERMISSION)),
+) -> list[PermissionRead]:
+    try:
+        return await list_role_permissions(session, role_id)
+    except LookupError as error:
         raise _error_response(error) from error
 
 

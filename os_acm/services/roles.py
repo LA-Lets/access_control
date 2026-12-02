@@ -100,6 +100,24 @@ async def list_roles(session: AsyncSession, *, include_inactive: bool = False) -
     return list((await session.scalars(statement)).all())
 
 
+async def list_role_permissions(
+    session: AsyncSession,
+    role_id: UUID,
+) -> list[Permission]:
+    if await session.get(Role, role_id) is None:
+        raise LookupError("Role not found")
+    return list(
+        (
+            await session.scalars(
+                select(Permission)
+                .join(RolePermission, RolePermission.permission_id == Permission.id)
+                .where(RolePermission.role_id == role_id)
+                .order_by(Permission.name)
+            )
+        ).all()
+    )
+
+
 async def assign_permission(
     session: AsyncSession,
     role_id: UUID,

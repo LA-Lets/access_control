@@ -142,3 +142,16 @@ async def test_remove_permission_route_maps_missing_assignment_to_404(monkeypatc
 
     assert not_found.value.status_code == 404
     assert session.rolled_back is True
+
+
+@pytest.mark.asyncio
+async def test_role_permissions_route_maps_unknown_role_to_404(monkeypatch):
+    async def missing_role(*_args):
+        raise LookupError("Role not found")
+
+    monkeypatch.setattr(routes, "list_role_permissions", missing_role)
+
+    with pytest.raises(HTTPException) as not_found:
+        await routes.role_permissions_route(uuid4(), session=FakeSession())
+
+    assert not_found.value.status_code == 404

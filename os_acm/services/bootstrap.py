@@ -18,6 +18,7 @@ LEGACY_PERMISSION_MIGRATIONS = {
         "access_control.role.delete",
         "access_control.role.permission.assign",
         "access_control.role.permission.remove",
+        "access_control.role.permissions.list",
     ),
     "access_control.permission.manage": (
         "access_control.permission.list",
@@ -48,6 +49,7 @@ ADMIN_PERMISSIONS = (
     "access_control.role.delete",
     "access_control.role.permission.assign",
     "access_control.role.permission.remove",
+    "access_control.role.permissions.list",
     "access_control.permission.list",
     "access_control.permission.read",
     "access_control.permission.roles.list",

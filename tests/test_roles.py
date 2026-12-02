@@ -12,6 +12,7 @@ from os_acm.services import (
     delete_role,
     get_user_role,
     list_roles,
+    list_role_permissions,
     remove_permission,
     remove_role,
     update_role,
@@ -158,6 +159,33 @@ async def test_permission_assignment_is_idempotent_and_removal_is_safe(session):
     assert await session.get(RolePermission, (role.id, permission.id)) is None
     with pytest.raises(LookupError, match="Role permission assignment not found"):
         await remove_permission(session, role.id, permission.id)
+
+
+@pytest.mark.asyncio
+async def test_list_role_permissions_returns_assigned_permissions_by_name(session):
+    role = await create_role(session, "Reader")
+    first_permission = await _permission(session, "orders.write")
+    second_permission = Permission(
+        name="orders.read",
+        service_id=first_permission.service_id,
+    )
+    session.add(second_permission)
+    await session.flush()
+    await assign_permission(session, role.id, first_permission.id)
+    await assign_permission(session, role.id, second_permission.id)
+
+    permissions = await list_role_permissions(session, role.id)
+
+    assert [permission.name for permission in permissions] == [
+        "orders.read",
+        "orders.write",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_list_role_permissions_rejects_unknown_role(session):
+    with pytest.raises(LookupError, match="Role not found"):
+        await list_role_permissions(session, uuid4())
 
 
 @pytest.mark.asyncio

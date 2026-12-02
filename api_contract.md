@@ -170,6 +170,18 @@ Request body: none.
 
 Response: `204 No Content`.
 
+### `GET /access-control/roles/{role_id}/permissions`
+
+Permission: `access_control.role.permissions.list`
+
+Lists permissions assigned to the role, including inactive permission
+records. The role must exist.
+
+Request body: none.
+
+Response: `200 OK`, an array of [`PermissionRead`](#permissionread), or
+`404 Not Found` when the role does not exist.
+
 ## User-role routes
 
 ### `PUT /access-control/users/{user_id}/role`
@@ -448,6 +460,7 @@ from app.services import (
 - `delete_role(session, role_id) -> None` performs a soft delete and rejects
   assigned roles.
 - `list_roles(session, include_inactive=False) -> list[Role]`
+- `list_role_permissions(session, role_id) -> list[Permission]`
 - `assign_permission(session, role_id, permission_id) -> None`
 - `remove_permission(session, role_id, permission_id) -> None`
 - `assign_role(session, user_id, role_id) -> UserRole` creates or replaces
