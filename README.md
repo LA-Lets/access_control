@@ -38,7 +38,13 @@ The project uses:
 
 ## 2. Download and install ACM
 
-From the repository directory:
+ACM requires the sibling `auth` project as a runtime dependency. In the shared
+workspace, keep `auth` and `access_control` as sibling directories and install
+Auth first. The server extra provides Uvicorn for the standalone API; the test
+extra is only needed for development. Do not substitute an unpublished package
+index install for the local Auth checkout.
+
+From the shared workspace root, with `auth` already checked out as a sibling:
 
 ```bash
 git clone <repository-url> access_control
@@ -46,7 +52,8 @@ cd access_control
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
-pip install -e '.[test]'
+python -m pip install -e ../auth
+python -m pip install -e '.[test,server]'
 ```
 
 On Windows PowerShell, activate the environment with:
@@ -55,13 +62,16 @@ On Windows PowerShell, activate the environment with:
 python -m venv .venv
 .venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
-pip install -e '.[test]'
+python -m pip install -e ..\auth
+python -m pip install -e ".[test,server]"
 ```
+
+For a server-only install, use `.[server]` instead of `.[test,server]`.
 
 ## 3. Create the database
 
-Create a PostgreSQL database and a user. For example, using `psql` as a
-PostgreSQL administrator:
+Create a dedicated PostgreSQL database and user for ACM. Do not share the TMS
+or Auth database. For example, using `psql` as a PostgreSQL administrator:
 
 ```sql
 CREATE USER acm_user WITH PASSWORD 'replace-with-a-long-random-password';
@@ -75,25 +85,35 @@ Do not commit the password or any other secret to Git.
 Set these variables before running ACM:
 
 ```bash
-export DATABASE_URL='postgresql+asyncpg://acm_user:password@localhost:5432/access_control'
+export ACM_DATABASE_URL='postgresql+asyncpg://acm_user:password@localhost:5432/access_control'
 export PERMISSION_CONFIG_ROOT='/absolute/path/to/trusted-permission-files'
 ```
+
+Set `APP_ENV` explicitly to `development`, `test`, or `production` before
+starting ACM. Production must use a configured remote PostgreSQL database;
+SQLite is restricted to isolated development/test use. ACM does not
+automatically assign a role from `DEFAULT_ROLE_ID`; callers must explicitly
+choose and pass an active role UUID to `assign_default_role`. There is no
+implicit role fallback.
 
 ### Variable reference
 
 | Variable | Required | Purpose |
 |---|---:|---|
-| `DATABASE_URL` | Yes | Async PostgreSQL connection string. It must start with `postgresql+asyncpg://`. |
+| `APP_ENV` | Yes | Must be `development`, `test`, or `production`; no implicit environment is assumed. |
+| `ACM_DATABASE_URL` | Yes | ACM-only async PostgreSQL connection string. It must start with `postgresql+asyncpg://`; ACM does not read or fall back to `DATABASE_URL`. |
 | `PERMISSION_CONFIG_ROOT` | Yes for service registration | Directory containing trusted service permission files. |
 
 For local development, create a `.env` file in the project directory:
 
 ```dotenv
-DATABASE_URL=postgresql+asyncpg://acm_user:password@localhost:5432/access_control
+APP_ENV=development
+ACM_DATABASE_URL=postgresql+asyncpg://acm_user:your-local-password@localhost:5432/access_control
 PERMISSION_CONFIG_ROOT=/absolute/path/to/trusted-permission-files
 ```
 
-Keep `.env` out of source control. Use a secret manager in production.
+Keep `.env` out of source control. Use `.env.example` as a safe template and a
+secret manager in production.
 
 ## 5. Run the database migration
 
@@ -147,32 +167,21 @@ The API prefix is:
 
 ## 7. Understand authentication before using admin routes
 
-ACM does not implement login. The default
-[`get_current_user`](/workspaces/access_control/app/services/access.py) raises
-`401 Unauthorized` until the deployment replaces it with the shared Auth
-module's verified-user dependency.
+ACM does not implement login. Its `get_current_user` dependency validates the
+bearer token through Auth's public `AuthService.verify_access_token()` API,
+then resolves the token subject through `AuthService.get_identity()`. Invalid
+or expired tokens, malformed subjects, and missing, inactive, or unverified
+identities return `401 Unauthorized`. The dependency returns a `CurrentUser`
+whose `id` and `user_id` are the canonical Auth UUID; it never trusts a
+client-supplied `user_id`.
 
-The replacement dependency must:
-
-1. Verify the bearer token using Auth.
-2. Reject invalid or expired tokens.
-3. Return an object with an `id` property containing the verified user UUID.
-4. Never accept a client-supplied `user_id` as proof of identity.
-
-Example application wiring:
-
-```python
-from fastapi import Depends
-from app.services.access import CurrentUser
-from your_auth_module import get_verified_user
-
-from app.services import access
-
-access.get_current_user = get_verified_user
-```
-
-Use the project's dependency override mechanism or an application-specific
-wrapper in production rather than patching authentication logic into ACM.
+Auth uses synchronous SQLAlchemy while ACM uses asynchronous SQLAlchemy. ACM
+runs Auth token and identity operations in a worker thread and creates and
+closes the Auth session there. ACM permission checks continue using ACM's
+separate asynchronous session and database. Configure `AUTH_DATABASE_URL`,
+`ACM_DATABASE_URL`, and shared environment settings before importing either
+package. Auth tokens contain identity claims only; ACM remains the authority
+for role and permission decisions.
 
 Every administrative route is protected by ACM permissions. This prevents the
 Admin Panel from bypassing ACM RBAC.
@@ -181,7 +190,7 @@ Admin Panel from bypassing ACM RBAC.
 
 ACM must manage itself using the same RBAC mechanism as other services. Its
 permission declarations are in
-[`app/integration/acm_permissions.py`](./app/integration/acm_permissions.py):
+[`os_acm/integration/acm_permissions.py`](./os_acm/integration/acm_permissions.py):
 
 ```python
 add_permission("access_control.role.manage", "Manage ACM roles")
@@ -193,8 +202,9 @@ add_permission(
 )
 ```
 
-Register this file as the `access_control` service using the protected service
-registration API. The file must be inside `PERMISSION_CONFIG_ROOT`.
+The first-install CLI below registers this file as the `access_control` service
+and synchronizes these four declarations. The file must be inside
+`PERMISSION_CONFIG_ROOT`.
 
 The service registration payload is:
 
@@ -203,7 +213,7 @@ The service registration payload is:
   "identifier": "access_control",
   "name": "Access Control Module",
   "description": "ACM internal permissions",
-  "permission_config_path": "/absolute/path/to/app/integration/acm_permissions.py"
+  "permission_config_path": "/absolute/path/to/os_acm/integration/acm_permissions.py"
 }
 ```
 
@@ -218,43 +228,85 @@ files or accept arbitrary paths.
 
 ## 9. Bootstrap the first administrator
 
-Bootstrap is explicit and must target a real Auth `user_id`.
+The explicit CLI is the supported first-install path; it does not add or
+bypass authorization on any HTTP route. Before running either option:
 
-Set the bootstrap target in the environment or pass it directly from trusted deployment code:
+1. Apply ACM's migration with `alembic upgrade head`.
+2. Ensure the sibling Auth package is installed in the same Python environment
+   as described in Section 2.
+3. Configure `APP_ENV`, the ACM-only `ACM_DATABASE_URL`, the Auth-only
+   `AUTH_DATABASE_URL`, and `PERMISSION_CONFIG_ROOT` in the process environment.
+   The permission root must contain
+   `os_acm/integration/acm_permissions.py`. Keep both URLs pointed at their
+   intended separate databases; neither module falls back to the other's URL.
+   Auth's configuration also requires its production signing keys and
+   `OTP_SECRET` when `APP_ENV=production`. Auth's email OTP delivery must be
+   configured and available.
+4. Confirm ACM has no services, permissions, roles, role-permission rows, or
+   user-role assignments. The CLI refuses partial or unexpected state.
+
+### Create the requested initial `admin` account
+
+For a genuinely fresh Auth and ACM installation, run from the ACM repository
+root:
 
 ```bash
-export BOOTSTRAP_ADMIN_USER_ID="11111111-1111-1111-1111-111111111111"
+os-acm-bootstrap-admin --create-default-admin
 ```
 
-```python
-import asyncio
+This is an explicit one-time command, never an application-startup action. It
+creates the Auth account `admin` / `divyanjaykar@gmail.com` only if that email
+does not already exist. It prompts twice for an initial password without
+echoing or storing it, sends the normal Auth email OTP, and requires that
+six-digit code before continuing. Auth records the account as verified only
+after the normal OTP verification succeeds. The command then assigns the ACM
+Administrator role. If email delivery or OTP verification fails, the account
+remains unverified and ACM permissions are not assigned; use Auth's existing
+resend/verification flow before retrying. If ACM bootstrap fails after email
+verification, the CLI prints the Auth UUID so an operator can retry the
+existing-user path after reviewing ACM state.
 
-from app.core.database import SessionFactory
-from app.services import bootstrap_administrator
+The initial Auth account is committed separately from ACM because the modules
+use separate databases. The CLI checks ACM is empty before it creates the
+Auth account and checks again during the locked ACM bootstrap; a concurrent
+change can therefore leave a verified Auth account without an ACM role. That
+account is not deleted automatically.
 
+### Assign an existing verified Auth account
 
-async def main() -> None:
-    async with SessionFactory() as session:
-        initialized = await bootstrap_administrator(
-            session,
-            user_id="11111111-1111-1111-1111-111111111111",
-        )
-        print("initialized:", initialized)
+For a user who already has an active, verified Auth identity, obtain its UUID
+from a trusted Auth-owned source and run:
 
-
-asyncio.run(main())
+```bash
+python -m os_acm.cli.bootstrap --user-id "<VERIFIED_AUTH_USER_UUID>"
 ```
 
-Bootstrap:
+The installed console-script equivalent is:
 
-1. Creates or reuses the `ACM Administrator` role.
-2. Assigns all registered ACM management permissions.
-3. Assigns that explicit Auth `user_id` to the Administrator role.
-4. Is a no-op if the same user already has that role.
+```bash
+os-acm-bootstrap-admin --user-id "<VERIFIED_AUTH_USER_UUID>"
+```
 
-The operation is idempotent and requires a verified Auth identity. It never
-uses a synthetic or all-zero UUID. Do not grant administrative access to the
-first arbitrary registration or to a non-human placeholder identity.
+Both CLI modes verify the active, verified Auth identity through
+`AuthService.get_identity`, then transactionally register the
+`access_control` service, synchronize its four declared ACM management
+permissions, and assign the Administrator role to that UUID. This means all
+four permissions declared by ACM itself; application-specific permissions
+such as TMS permissions must be registered and assigned separately. The ACM
+operation commits as a unit or rolls back on failure. Auth verification and
+ACM bootstrap use separate databases and cannot be one atomic transaction;
+the Auth identity could change after verification and before the ACM
+transaction commits.
+
+An exact completed state for the same UUID is reported as already initialized
+without changing ACM rows. The rerun still acquires exclusive table locks
+while checking state, and may briefly block concurrent ACM writes. Any
+partial, conflicting, or unexpected ACM state is refused; the command never
+replaces an existing role assignment.
+
+Do not use an unverified, inactive, synthetic, or arbitrary user's UUID. The
+default-admin option is intentionally available only through this explicit
+CLI; it does not create accounts or grant roles during application startup.
 
 ## 10. Add a new service
 
@@ -368,14 +420,14 @@ changes the existing assignment.
 Use the local integration dependency directly:
 
 ```python
-from app.integration import require_permission
+from os_acm.integration import require_permission
 ```
 
-Use the Auth module's verified identity dependency:
+Use ACM's Auth-backed verified identity dependency:
 
 ```python
 from fastapi import APIRouter, Depends
-from your_auth_module import get_current_user
+from os_acm.services.access import get_current_user
 
 router = APIRouter()
 
@@ -408,7 +460,13 @@ async def create_task(
     return {"created": True}
 ```
 
-The dependency checks permissions directly through the shared database session.
+The dependency checks permissions through ACM's async database session; Auth
+identity lookups use Auth's separate synchronous database session.
+
+When adapting a TMS user object, ACM resolves `auth_user_id` first, then
+`user_id`, then a UUID-valued `id`. UUID strings are parsed to UUID objects;
+integer IDs are never accepted as ACM identities. A user without a valid UUID
+identity receives `401 Unauthorized`.
 
 ## 12. Integrate with Auth
 
@@ -495,10 +553,11 @@ Before deploying:
 
 ## 16. Troubleshooting
 
-### `401 Authenticated user dependency is not configured`
+### `401 Invalid authentication credentials`
 
-The application is still using ACM's default placeholder dependency. Wire the
-shared Auth module's verified identity dependency as described in section 7.
+Check that the request has a valid bearer token and that the Auth identity
+exists, is active, and is verified. Also confirm that the Auth package and its
+`AUTH_DATABASE_URL` are configured in the process before the first Auth import.
 
 ### `403 Forbidden`
 

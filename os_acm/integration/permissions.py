@@ -1,12 +1,26 @@
 from collections.abc import Awaitable, Callable, Sequence
+from uuid import UUID
 
 from fastapi import Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.database import get_db
-from app.services.access import check_permissions
+from os_acm.core.database import get_db
+from os_acm.services.access import check_permissions
 
 _declared_permissions: list[tuple[str, str | None]] = []
+
+
+def _canonical_user_id(user: object) -> UUID | None:
+    for attribute in ("auth_user_id", "user_id", "id"):
+        value = getattr(user, attribute, None)
+        if isinstance(value, UUID):
+            return value
+        if isinstance(value, str):
+            try:
+                return UUID(value)
+            except ValueError:
+                continue
+    return None
 
 
 def add_permission(name: str, description: str | None = None) -> None:
@@ -31,9 +45,7 @@ def require_permission(
         user: object = Depends(current_user),
         session: AsyncSession = Depends(get_db),
     ) -> object:
-        user_id = getattr(user, "user_id", None)
-        if user_id is None:
-            user_id = getattr(user, "id", None)
+        user_id = _canonical_user_id(user)
         if user_id is None:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid authenticated user"

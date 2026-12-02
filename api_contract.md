@@ -163,7 +163,8 @@ Response: `204 No Content`.
 Permission: `access_control.role.manage`
 
 Removes the role-permission relationship. The permission itself is not
-deleted.
+deleted. The role must be active, the permission must exist, and the
+assignment must exist; otherwise the response is `404 Not Found`.
 
 Request body: none.
 
@@ -176,7 +177,8 @@ Response: `204 No Content`.
 Permission: `access_control.user_role.manage`
 
 Assigns or replaces the user's role. A user has at most one assignment.
-The role must be active.
+The role must be active, and the path UUID must resolve to an existing active
+Auth identity.
 
 Request:
 
@@ -286,7 +288,8 @@ Request:
 }
 ```
 
-Response: `201 Created`, [`ServiceRead`](#serviceread).
+Response: `201 Created` when a service is new; `200 OK` when an existing
+service is updated or reactivated. Both responses use [`ServiceRead`](#serviceread).
 
 ### `GET /access-control/services`
 
@@ -536,16 +539,24 @@ await notify_user_deleted(session, user_id)
 
 ### Administrator bootstrap
 
-Bootstrap runs directly in the monolith:
+Use the explicit first-install CLI from the ACM repository root:
 
-```python
-from app.services import bootstrap_administrator
-
-initialized = await bootstrap_administrator(session)
+```bash
+python -m os_acm.cli.bootstrap --user-id "<verified-auth-user-uuid>"
 ```
 
-The function creates or reuses
-the ACM Administrator role, assigns registered ACM management permissions,
-and assigns the reserved all-zero UUID (`void`) only when it has no existing
-role assignment. Repeated calls return `False` without overwriting the
-existing administrator configuration.
+The CLI requires `APP_ENV`, `ACM_DATABASE_URL`, `AUTH_DATABASE_URL`, and a
+`PERMISSION_CONFIG_ROOT` containing
+`os_acm/integration/acm_permissions.py`. The `os-auth` package must be
+installed in the same environment. It verifies through
+`AuthService.get_identity` that the explicit Auth UUID exists and is active
+and verified.
+
+On an empty ACM domain state, the CLI transactionally registers the
+`access_control` service, synchronizes its four declared management
+permissions, creates the Administrator role and its permission assignments,
+and assigns the role to that Auth UUID. A database failure rolls back the
+operation. An exact completed state for the same UUID is a no-op; partial,
+conflicting, or unexpected state is refused without replacing role
+assignments. This is a CLI operation, not an HTTP endpoint, and it does not
+weaken normal API authorization.

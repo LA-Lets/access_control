@@ -5,7 +5,7 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.model import Permission, Role, RolePermission, Service
+from os_acm.model import Permission, Role, RolePermission, Service
 
 PERMISSION_PATTERN = re.compile(r"^[a-z0-9]+(?:[._-][a-z0-9]+)+$")
 

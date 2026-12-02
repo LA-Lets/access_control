@@ -1,10 +1,10 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.database import get_db
-from app.schema import (
+from os_acm.core.database import get_db
+from os_acm.schema import (
     PermissionRead,
     ServiceActiveUpdate,
     RoleCreate,
@@ -16,14 +16,14 @@ from app.schema import (
     UserRoleAssignment,
     UserRoleRead,
 )
-from app.services.access import require_permission
-from app.services.permissions import (
+from os_acm.services.access import require_active_auth_identity, require_permission
+from os_acm.services.permissions import (
     get_permission,
     list_permission_roles,
     list_permissions,
     synchronize_permissions,
 )
-from app.services.roles import (
+from os_acm.services.roles import (
     assign_permission,
     assign_role,
     clone_role,
@@ -36,11 +36,11 @@ from app.services.roles import (
     remove_role,
     update_role,
 )
-from app.services.services import (
+from os_acm.services.services import (
     get_service,
     list_service_permissions,
     list_services,
-    register_service,
+    register_service_with_status,
     set_service_active,
     update_service,
 )
@@ -124,11 +124,12 @@ async def permission_roles_route(
 @router.post("/services", response_model=ServiceRead, status_code=status.HTTP_201_CREATED)
 async def register_service_route(
     payload: ServiceCreate,
+    response: Response,
     session: AsyncSession = Depends(get_db),
     _current_user=Depends(require_permission(SERVICE_MANAGE_PERMISSION)),
 ) -> ServiceRead:
     try:
-        service = await register_service(
+        service, created = await register_service_with_status(
             session,
             payload.identifier,
             payload.name,
@@ -136,6 +137,9 @@ async def register_service_route(
             payload.description,
         )
         await session.commit()
+        response.status_code = (
+            status.HTTP_201_CREATED if created else status.HTTP_200_OK
+        )
         return service
     except (LookupError, ValueError) as error:
         await session.rollback()
@@ -242,6 +246,7 @@ async def assign_user_role_route(
     if user_id != payload.user_id:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="User IDs do not match")
     try:
+        await require_active_auth_identity(user_id)
         assignment = await assign_role(session, user_id, payload.role_id)
         await session.commit()
         return assignment
@@ -303,8 +308,12 @@ async def remove_permission_route(
     session: AsyncSession = Depends(get_db),
     current_user=Depends(require_permission(ROLE_MANAGE_PERMISSION)),
 ) -> None:
-    await remove_permission(session, role_id, permission_id)
-    await session.commit()
+    try:
+        await remove_permission(session, role_id, permission_id)
+        await session.commit()
+    except LookupError as error:
+        await session.rollback()
+        raise _error_response(error) from error
 
 
 @router.patch("/roles/{role_id}", response_model=RoleRead)
@@ -356,3 +365,5 @@ async def delete_role_route(
     except (LookupError, ValueError) as error:
         await session.rollback()
         raise _error_response(error) from error
+
+

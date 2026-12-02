@@ -4,7 +4,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services.roles import assign_role, remove_role
+from os_acm.services.roles import assign_role, remove_role
 
 
 class VerifiedIdentity(Protocol):

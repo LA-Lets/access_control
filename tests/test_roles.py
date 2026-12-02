@@ -1,0 +1,232 @@
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import select
+
+from os_acm.model import Permission, Role, RolePermission, Service, UserRole
+from os_acm.services import (
+    assign_permission,
+    assign_role,
+    clone_role,
+    create_role,
+    delete_role,
+    get_user_role,
+    list_roles,
+    remove_permission,
+    remove_role,
+    update_role,
+)
+
+
+async def _permission(session, name="orders.read"):
+    service = Service(
+        identifier="orders",
+        name="Orders",
+        permission_config_path="not-used.py",
+    )
+    session.add(service)
+    await session.flush()
+    permission = Permission(name=name, service_id=service.id)
+    session.add(permission)
+    await session.flush()
+    return permission
+
+
+@pytest.mark.asyncio
+async def test_create_update_and_list_roles(session):
+    role = await create_role(session, "  Operator  ", "Initial description")
+    assert role.name == "Operator"
+    assert role.description == "Initial description"
+    assert [item.name for item in await list_roles(session)] == ["Operator"]
+
+    updated = await update_role(
+        session,
+        role.id,
+        name="Senior Operator",
+        description=None,
+    )
+    assert updated.name == "Senior Operator"
+    assert updated.description is None
+
+
+@pytest.mark.asyncio
+async def test_create_and_update_reject_duplicate_names_case_insensitively(session):
+    await create_role(session, "Operator")
+    role = await create_role(session, "Reviewer")
+
+    with pytest.raises(ValueError, match="already exists"):
+        await create_role(session, " operator ")
+    with pytest.raises(ValueError, match="already exists"):
+        await update_role(session, role.id, name="OPERATOR")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("invalid_name", ["", "   "])
+async def test_role_create_and_clone_reject_empty_names(session, invalid_name):
+    source = await create_role(session, "Source")
+
+    with pytest.raises(ValueError, match="cannot be empty"):
+        await create_role(session, invalid_name)
+    with pytest.raises(ValueError, match="cannot be empty"):
+        await clone_role(session, source.id, invalid_name)
+
+
+@pytest.mark.asyncio
+async def test_update_rejects_empty_or_null_name(session):
+    role = await create_role(session, "Operator")
+
+    for invalid_name in ("", "   ", None):
+        with pytest.raises(ValueError, match="cannot be empty"):
+            await update_role(session, role.id, name=invalid_name)
+    assert role.name == "Operator"
+
+
+@pytest.mark.asyncio
+async def test_role_operations_reject_missing_or_inactive_roles(session):
+    missing_id = uuid4()
+    with pytest.raises(LookupError, match="Active role not found"):
+        await update_role(session, missing_id, description="missing")
+    with pytest.raises(LookupError, match="Active role not found"):
+        await clone_role(session, missing_id, "Copy")
+    with pytest.raises(LookupError, match="Active role not found"):
+        await delete_role(session, missing_id)
+
+    role = await create_role(session, "Inactive")
+    role.is_active = False
+    await session.flush()
+    with pytest.raises(LookupError, match="Active role not found"):
+        await update_role(session, role.id, description="inactive")
+    with pytest.raises(LookupError, match="Active role not found"):
+        await clone_role(session, role.id, "Copy")
+    assert role not in await list_roles(session)
+
+
+@pytest.mark.asyncio
+async def test_clone_copies_permissions_and_uses_supplied_description(session):
+    source = await create_role(session, "Source", "Source description")
+    permission = await _permission(session)
+    await assign_permission(session, source.id, permission.id)
+
+    clone = await clone_role(session, source.id, "Copy", "Copy description")
+    assert clone.description == "Copy description"
+    assert await session.get(RolePermission, (clone.id, permission.id)) is not None
+
+
+@pytest.mark.asyncio
+async def test_clone_duplicate_name_is_rejected(session):
+    source = await create_role(session, "Source")
+    await create_role(session, "Existing")
+
+    with pytest.raises(ValueError, match="already exists"):
+        await clone_role(session, source.id, " existing ")
+
+
+@pytest.mark.asyncio
+async def test_delete_is_soft_and_rejects_roles_assigned_to_users(session):
+    role = await create_role(session, "Assigned")
+    user_id = uuid4()
+    await assign_role(session, user_id, role.id)
+
+    with pytest.raises(ValueError, match="assigned to users"):
+        await delete_role(session, role.id)
+
+    await remove_role(session, user_id)
+    await delete_role(session, role.id)
+    assert role.is_active is False
+    assert role.deleted_at is not None
+    assert role not in await list_roles(session)
+    assert role in await list_roles(session, include_inactive=True)
+
+
+@pytest.mark.asyncio
+async def test_permission_assignment_is_idempotent_and_removal_is_safe(session):
+    role = await create_role(session, "Reader")
+    permission = await _permission(session)
+
+    await assign_permission(session, role.id, permission.id)
+    await assign_permission(session, role.id, permission.id)
+    assignments = list(
+        (
+            await session.scalars(
+                select(RolePermission).where(RolePermission.role_id == role.id)
+            )
+        ).all()
+    )
+    assert len(assignments) == 1
+
+    await remove_permission(session, role.id, permission.id)
+    assert await session.get(RolePermission, (role.id, permission.id)) is None
+    with pytest.raises(LookupError, match="Role permission assignment not found"):
+        await remove_permission(session, role.id, permission.id)
+
+
+@pytest.mark.asyncio
+async def test_permission_removal_rejects_missing_role_or_permission(session):
+    role = await create_role(session, "Reader")
+    permission = await _permission(session)
+
+    with pytest.raises(LookupError, match="Active role not found"):
+        await remove_permission(session, uuid4(), permission.id)
+    with pytest.raises(LookupError, match="Permission not found"):
+        await remove_permission(session, role.id, uuid4())
+
+
+@pytest.mark.asyncio
+async def test_permission_assignment_rejects_missing_or_inactive_records(session):
+    role = await create_role(session, "Reader")
+    with pytest.raises(LookupError, match="Permission not found"):
+        await assign_permission(session, role.id, uuid4())
+
+    permission = await _permission(session)
+    permission.is_active = False
+    await session.flush()
+    with pytest.raises(LookupError, match="Permission not found"):
+        await assign_permission(session, role.id, permission.id)
+
+    role.is_active = False
+    await session.flush()
+    with pytest.raises(LookupError, match="Active role not found"):
+        await assign_permission(session, role.id, permission.id)
+
+
+@pytest.mark.asyncio
+async def test_user_role_assignment_replaces_single_role_and_handles_unknown_user(session):
+    first_role = await create_role(session, "First")
+    second_role = await create_role(session, "Second")
+    user_id = uuid4()
+
+    assert await get_user_role(session, user_id) is None
+    assignment = await assign_role(session, user_id, first_role.id)
+    assert assignment.user_id == user_id
+    assert (await get_user_role(session, user_id)).role_id == first_role.id
+
+    await assign_role(session, user_id, second_role.id)
+    assert (await get_user_role(session, user_id)).role_id == second_role.id
+    assert await session.scalar(select(UserRole).where(UserRole.user_id == user_id)) is not None
+    await remove_role(session, user_id)
+    await remove_role(session, user_id)
+    assert await get_user_role(session, user_id) is None
+
+
+@pytest.mark.asyncio
+async def test_user_role_assignment_rejects_missing_and_inactive_roles(session):
+    user_id = uuid4()
+    with pytest.raises(LookupError, match="Active role not found"):
+        await assign_role(session, user_id, uuid4())
+
+    role = await create_role(session, "Inactive")
+    role.is_active = False
+    await session.flush()
+    with pytest.raises(LookupError, match="Active role not found"):
+        await assign_role(session, user_id, role.id)
+
+
+@pytest.mark.asyncio
+async def test_inactive_assigned_role_is_not_returned(session):
+    role = await create_role(session, "Inactive")
+    user_id = uuid4()
+    await assign_role(session, user_id, role.id)
+    role.is_active = False
+    await session.flush()
+
+    assert await get_user_role(session, user_id) is None

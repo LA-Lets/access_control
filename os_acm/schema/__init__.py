@@ -1,4 +1,4 @@
-from app.schema.access_control import (
+from os_acm.schema.access_control import (
     PermissionRead,
     ServiceActiveUpdate,
     RoleCreate,

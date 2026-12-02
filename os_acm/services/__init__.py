@@ -1,5 +1,5 @@
-from app.services.access import check_permission, check_permissions, get_role_permissions, require_permission
-from app.services.permissions import (
+from os_acm.services.access import check_permission, check_permissions, get_role_permissions, require_permission
+from os_acm.services.permissions import (
     get_permission,
     list_permissions,
     list_permission_roles,
@@ -7,7 +7,7 @@ from app.services.permissions import (
     register_permissions,
     synchronize_permissions,
 )
-from app.services.roles import (
+from os_acm.services.roles import (
     assign_permission,
     assign_role,
     get_user_role,
@@ -20,8 +20,8 @@ from app.services.roles import (
     list_role_users,
     update_role,
 )
-from app.model import Service
-from app.services.services import (
+from os_acm.model import Service
+from os_acm.services.services import (
     get_service,
     list_service_permissions,
     list_services,
@@ -29,7 +29,7 @@ from app.services.services import (
     set_service_active,
     update_service,
 )
-from app.services.bootstrap import bootstrap_administrator
+from os_acm.services.bootstrap import bootstrap_administrator
 
 __all__ = [
     "assign_permission",

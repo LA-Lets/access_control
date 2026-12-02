@@ -1,6 +1,6 @@
 from fastapi import FastAPI
 
-from app.routes import router
+from os_acm.routes import router
 
 
 def create_app() -> FastAPI:

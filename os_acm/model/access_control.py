@@ -2,7 +2,7 @@ from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Index, String, Tex
 from sqlalchemy.orm import relationship
 from sqlalchemy.types import Uuid
 
-from app.model.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
+from os_acm.model.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
 
 
 class Service(UUIDPrimaryKeyMixin, TimestampMixin, Base):

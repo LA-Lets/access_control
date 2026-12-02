@@ -4,7 +4,7 @@ from uuid import UUID
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.model import Permission, Role, RolePermission, UserRole
+from os_acm.model import Permission, Role, RolePermission, UserRole
 
 _UNSET = object()
 
@@ -22,6 +22,8 @@ async def create_role(
     description: str | None = None,
 ) -> Role:
     normalized = name.strip()
+    if not normalized:
+        raise ValueError("Role name cannot be empty")
     duplicate = await session.scalar(select(Role).where(Role.name.ilike(normalized)))
     if duplicate is not None:
         raise ValueError("Role name already exists")
@@ -63,6 +65,8 @@ async def clone_role(
 ) -> Role:
     source = await _get_active_role(session, role_id)
     normalized = name.strip()
+    if not normalized:
+        raise ValueError("Role name cannot be empty")
     if await session.scalar(select(Role).where(Role.name.ilike(normalized))):
         raise ValueError("Role name already exists")
     clone = source.clone(normalized, description)
@@ -115,6 +119,12 @@ async def remove_permission(
     role_id: UUID,
     permission_id: UUID,
 ) -> None:
+    await _get_active_role(session, role_id)
+    if await session.get(Permission, permission_id) is None:
+        raise LookupError("Permission not found")
+    assignment = await session.get(RolePermission, (role_id, permission_id))
+    if assignment is None:
+        raise LookupError("Role permission assignment not found")
     await session.execute(
         delete(RolePermission).where(
             RolePermission.role_id == role_id, RolePermission.permission_id == permission_id

@@ -3,9 +3,9 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import settings
-from app.model import Permission, Role, RolePermission, UserRole
-from app.services.roles import assign_role, create_role
+from os_acm.core.config import settings
+from os_acm.model import Permission, Role, RolePermission, UserRole
+from os_acm.services.roles import assign_role, create_role
 
 ADMIN_ROLE_NAME = "ACM Administrator"
 ADMIN_PERMISSIONS = (

@@ -5,8 +5,8 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import settings
-from app.model import Permission, Service
+from os_acm.core.config import settings
+from os_acm.model import Permission, Service
 
 _UNSET = object()
 
@@ -21,15 +21,16 @@ def _trusted_path(path: str) -> str:
     return str(candidate)
 
 
-async def register_service(
+async def register_service_with_status(
     session: AsyncSession,
     identifier: str,
     name: str,
     permission_config_path: str,
     description: str | None = None,
-) -> Service:
+) -> tuple[Service, bool]:
     path = _trusted_path(permission_config_path)
     service = await session.scalar(select(Service).where(Service.identifier == identifier))
+    created = service is None
     if service is None:
         service = Service(
             identifier=identifier,
@@ -45,6 +46,19 @@ async def register_service(
         service.is_active = True
         service.deleted_at = None
     await session.flush()
+    return service, created
+
+
+async def register_service(
+    session: AsyncSession,
+    identifier: str,
+    name: str,
+    permission_config_path: str,
+    description: str | None = None,
+) -> Service:
+    service, _ = await register_service_with_status(
+        session, identifier, name, permission_config_path, description
+    )
     return service
 
 

@@ -1,12 +1,17 @@
 from collections.abc import Awaitable, Callable, Sequence
 from uuid import UUID
 
+import jwt
 from fastapi import Depends, HTTPException, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.concurrency import run_in_threadpool
 
-from app.core.database import get_db
-from app.model import Permission, Role, RolePermission, Service, UserRole
+from os_acm.core.database import get_db
+from os_acm.model import Permission, Role, RolePermission, Service, UserRole
+
+bearer_scheme = HTTPBearer(auto_error=False)
 
 
 async def get_role_permissions(session: AsyncSession, role: Role | UUID) -> set[str]:
@@ -68,12 +73,80 @@ class CurrentUser:
         self.user_id = user_id
 
 
-async def get_current_user() -> CurrentUser:
-    """Fail closed until the deployment supplies Auth's verified identity dependency."""
-    raise HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Authenticated user dependency is not configured",
-    )
+class _InvalidAuthToken(Exception):
+    pass
+
+
+def _auth_service_and_session_factory():
+    from os_auth.core.database import SessionLocal
+    from os_auth.services.auth_services import AuthService
+
+    return AuthService(), SessionLocal
+
+
+def _get_auth_identity(user_id: UUID):
+    auth_service, session_factory = _auth_service_and_session_factory()
+    with session_factory() as session:
+        return auth_service.get_identity(session, user_id)
+
+
+def _resolve_verified_user_id(token: str) -> UUID:
+    auth_service, session_factory = _auth_service_and_session_factory()
+    try:
+        claims = auth_service.verify_access_token(token)
+    except jwt.PyJWTError as error:
+        raise _InvalidAuthToken from error
+
+    try:
+        user_id = UUID(claims["sub"])
+    except (KeyError, TypeError, ValueError) as error:
+        raise _InvalidAuthToken from error
+
+    with session_factory() as session:
+        identity = auth_service.get_identity(session, user_id)
+
+    if (
+        identity is None
+        or identity.user_id != user_id
+        or not identity.is_active
+        or not identity.is_verified
+    ):
+        raise _InvalidAuthToken
+    return identity.user_id
+
+
+async def require_active_auth_identity(user_id: UUID) -> UUID:
+    """Return an existing active Auth identity UUID or raise 404."""
+    identity = await run_in_threadpool(_get_auth_identity, user_id)
+    if identity is None or identity.user_id != user_id or not identity.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Active Auth identity not found",
+        )
+    return identity.user_id
+
+
+async def get_current_user(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+) -> CurrentUser:
+    """Resolve a bearer token to an active, verified Auth identity."""
+    if credentials is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid authentication credentials",
+        )
+
+    try:
+        user_id = await run_in_threadpool(
+            _resolve_verified_user_id,
+            credentials.credentials,
+        )
+    except _InvalidAuthToken:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid authentication credentials",
+        ) from None
+    return CurrentUser(user_id)
 
 
 def require_permission(
@@ -103,5 +176,6 @@ __all__ = [
     "check_permissions",
     "get_current_user",
     "get_role_permissions",
+    "require_active_auth_identity",
     "require_permission",
 ]
