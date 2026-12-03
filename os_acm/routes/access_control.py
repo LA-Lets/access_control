@@ -1,10 +1,14 @@
+import hmac
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from os_acm.core.config import settings
 from os_acm.core.database import get_db
 from os_acm.schema import (
+    AuthorizationCheckRequest,
+    AuthorizationCheckResponse,
     PermissionRead,
     ServiceActiveUpdate,
     RoleCreate,
@@ -16,7 +20,11 @@ from os_acm.schema import (
     UserRoleAssignment,
     UserRoleRead,
 )
-from os_acm.services.access import require_active_auth_identity, require_permission
+from os_acm.services.access import (
+    check_permissions,
+    require_active_auth_identity,
+    require_permission,
+)
 from os_acm.services.permissions import (
     get_permission,
     list_permission_roles,
@@ -77,11 +85,54 @@ USER_ROLE_ASSIGN_PERMISSION = "access_control.user_role.assign"
 USER_ROLE_READ_PERMISSION = "access_control.user_role.read"
 USER_ROLE_REMOVE_PERMISSION = "access_control.user_role.remove"
 ROLE_USERS_LIST_PERMISSION = "access_control.role.users.list"
+AUTH_PERMISSION_CHECK_PREFIX = "auth."
 _UNSET = object()
 
 
 def _field_or_unset(payload, field_name: str):
     return getattr(payload, field_name) if field_name in payload.model_fields_set else _UNSET
+
+
+@router.post(
+    "/authorization/check",
+    response_model=AuthorizationCheckResponse,
+)
+async def authorization_check_route(
+    payload: AuthorizationCheckRequest,
+    session: AsyncSession = Depends(get_db),
+    service_token: str | None = Header(
+        default=None,
+        alias="X-ACM-Authorization-Token",
+    ),
+) -> AuthorizationCheckResponse:
+    expected_token = settings.authorization_token
+    if expected_token is None or not expected_token.get_secret_value():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authorization service credentials are not configured",
+        )
+
+    expected_secret = expected_token.get_secret_value().encode("utf-8")
+    supplied_secret = (service_token or "").encode("utf-8")
+    if not service_token or not hmac.compare_digest(supplied_secret, expected_secret):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid service credentials",
+        )
+
+    if not payload.permission.startswith(AUTH_PERMISSION_CHECK_PREFIX):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Only Auth permissions can be checked by this endpoint",
+        )
+
+    allowed = await check_permissions(
+        session,
+        payload.user_id,
+        [payload.permission],
+        "ALL",
+    )
+    return AuthorizationCheckResponse(allowed=allowed)
 
 
 def _error_response(error: LookupError | ValueError) -> HTTPException:

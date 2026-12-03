@@ -86,6 +86,7 @@ Set these variables before running ACM:
 
 ```bash
 export ACM_DATABASE_URL='postgresql+asyncpg://acm_user:password@localhost:5432/access_control'
+export ACM_AUTHORIZATION_TOKEN='<shared-random-service-secret>'
 export PERMISSION_CONFIG_ROOT='/absolute/path/to/trusted-permission-files'
 ```
 
@@ -102,6 +103,7 @@ implicit role fallback.
 |---|---:|---|
 | `APP_ENV` | Yes | Must be `development`, `test`, or `production`; no implicit environment is assumed. |
 | `ACM_DATABASE_URL` | Yes | ACM-only async PostgreSQL connection string. It must start with `postgresql+asyncpg://`; ACM does not read or fall back to `DATABASE_URL`. |
+| `ACM_AUTHORIZATION_TOKEN` | Yes for Auth HTTP authorization | Shared secret accepted by ACM's internal Auth authorization endpoint. Configure the same secret in Auth; keep it in the production secret manager. |
 | `PERMISSION_CONFIG_ROOT` | Yes for service registration | Directory containing trusted service permission files. |
 
 For local development, create a `.env` file in the project directory:
@@ -109,6 +111,7 @@ For local development, create a `.env` file in the project directory:
 ```dotenv
 APP_ENV=development
 ACM_DATABASE_URL=postgresql+asyncpg://acm_user:your-local-password@localhost:5432/access_control
+ACM_AUTHORIZATION_TOKEN=replace-with-a-long-random-shared-secret
 PERMISSION_CONFIG_ROOT=/absolute/path/to/trusted-permission-files
 ```
 

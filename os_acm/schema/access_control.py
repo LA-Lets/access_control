@@ -51,6 +51,19 @@ class ServiceActiveUpdate(BaseModel):
     active: bool
 
 
+class AuthorizationCheckRequest(BaseModel):
+    user_id: UUID
+    permission: str = Field(
+        min_length=1,
+        max_length=150,
+        pattern=r"^auth\.[a-z0-9]+(?:[._-][a-z0-9]+)+$",
+    )
+
+
+class AuthorizationCheckResponse(BaseModel):
+    allowed: bool
+
+
 class RoleCreate(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     description: str | None = Field(default=None, max_length=500)

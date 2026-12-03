@@ -1,7 +1,7 @@
 import os
 from uuid import UUID
 
-from pydantic import Field, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -11,6 +11,10 @@ class Settings(BaseSettings):
     permission_config_root: str = "."
     default_role_id: UUID | None = None
     bootstrap_admin_user_id: UUID | None = None
+    authorization_token: SecretStr | None = Field(
+        default=None,
+        validation_alias="ACM_AUTHORIZATION_TOKEN",
+    )
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", validate_default=True)
 

@@ -7,9 +7,10 @@ import pytest
 from fastapi import HTTPException, Response
 from fastapi.routing import APIRoute
 
+from os_acm.core.config import settings
 from os_acm.routes import access_control as routes
 from os_acm.routes.access_control import router
-from os_acm.schema import ServiceCreate, UserRoleAssignment
+from os_acm.schema import AuthorizationCheckRequest, ServiceCreate, UserRoleAssignment
 from os_acm.services.permissions import load_permission_config
 from os_acm.services.permission_sources import PermissionConfigSourceUnavailable
 
@@ -31,8 +32,12 @@ def test_each_access_control_route_has_a_distinct_declared_permission():
         route for route in router.routes if isinstance(route, APIRoute)
     ]
     required_permissions = []
+    internal_routes = []
 
     for route in api_routes:
+        if route.path == "/access-control/authorization/check":
+            internal_routes.append(route)
+            continue
         permission_dependencies = [
             dependency
             for dependency in route.dependant.dependencies
@@ -61,7 +66,8 @@ def test_each_access_control_route_has_a_distinct_declared_permission():
     declared_names = {
         name for name, _ in load_permission_config(str(permission_file))
     }
-    assert len(required_permissions) == len(api_routes)
+    assert len(required_permissions) + len(internal_routes) == len(api_routes)
+    assert len(internal_routes) == 1
     assert len(set(required_permissions)) == len(required_permissions)
     assert set(required_permissions) == declared_names
 
@@ -122,6 +128,63 @@ async def test_register_service_route_reports_github_unavailable(monkeypatch):
 
     assert error.value.status_code == 503
     assert session.rolled_back is True
+
+
+@pytest.mark.asyncio
+async def test_auth_authorization_check_requires_shared_service_token(monkeypatch):
+    from fastapi import HTTPException
+    from pydantic import SecretStr
+
+    monkeypatch.setattr(settings, "authorization_token", SecretStr("shared-test-token"))
+    calls = []
+
+    async def has_permission(session, user_id, permissions, condition):
+        calls.append((user_id, permissions, condition))
+        return True
+
+    monkeypatch.setattr(routes, "check_permissions", has_permission)
+    request = AuthorizationCheckRequest(
+        user_id=uuid4(),
+        permission="auth.users.list",
+    )
+
+    with pytest.raises(HTTPException) as unauthorized:
+        await routes.authorization_check_route(
+            request,
+            session=FakeSession(),
+            service_token="wrong-token",
+        )
+    assert unauthorized.value.status_code == 401
+    assert calls == []
+
+    result = await routes.authorization_check_route(
+        request,
+        session=FakeSession(),
+        service_token="shared-test-token",
+    )
+
+    assert result.allowed is True
+    assert calls == [(request.user_id, ["auth.users.list"], "ALL")]
+
+
+@pytest.mark.asyncio
+async def test_auth_authorization_check_requires_configured_service_token(monkeypatch):
+    from fastapi import HTTPException
+
+    monkeypatch.setattr(settings, "authorization_token", None)
+    request = AuthorizationCheckRequest(
+        user_id=uuid4(),
+        permission="auth.users.list",
+    )
+
+    with pytest.raises(HTTPException) as error:
+        await routes.authorization_check_route(
+            request,
+            session=FakeSession(),
+            service_token="any-token",
+        )
+
+    assert error.value.status_code == 503
 
 
 @pytest.mark.asyncio

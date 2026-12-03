@@ -18,6 +18,28 @@ functions exported by the project.
 - Failed authentication returns `401 Unauthorized`.
 - Failed authorization returns `403 Forbidden`.
 
+## Internal Auth authorization
+
+### `POST /access-control/authorization/check`
+
+This service-to-service endpoint checks an Auth user's ACM permission. It
+requires the shared `ACM_AUTHORIZATION_TOKEN` in the
+`X-ACM-Authorization-Token` header. The token must be configured in both Auth
+and ACM and sent only over HTTPS.
+
+Request:
+
+```json
+{
+  "user_id": "uuid",
+  "permission": "auth.users.list"
+}
+```
+
+Only permissions in the `auth.*` namespace are accepted. The response is
+`200 OK` with `{"allowed": true}` or `{"allowed": false}`. Invalid service
+credentials return `401`; an unconfigured endpoint returns `503`.
+
 ## Response models
 
 ### `RoleRead`
