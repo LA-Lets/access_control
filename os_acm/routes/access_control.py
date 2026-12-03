@@ -23,6 +23,7 @@ from os_acm.services.permissions import (
     list_permissions,
     synchronize_permissions,
 )
+from os_acm.services.permission_sources import PermissionConfigSourceUnavailable
 from os_acm.services.roles import (
     assign_permission,
     assign_role,
@@ -170,6 +171,12 @@ async def register_service_route(
     except (LookupError, ValueError) as error:
         await session.rollback()
         raise _error_response(error) from error
+    except PermissionConfigSourceUnavailable as error:
+        await session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Permission configuration source is unavailable.",
+        ) from error
 
 
 @router.get("/services", response_model=list[ServiceRead])
@@ -212,6 +219,12 @@ async def update_service_route(
     except (LookupError, ValueError) as error:
         await session.rollback()
         raise _error_response(error) from error
+    except PermissionConfigSourceUnavailable as error:
+        await session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Permission configuration source is unavailable.",
+        ) from error
 
 
 @router.patch("/services/{service_id}/active", response_model=ServiceRead)
@@ -267,6 +280,12 @@ async def synchronize_service_route(
             await migrate_legacy_acm_permission_grants(session, service)
         await session.commit()
         return permissions
+    except PermissionConfigSourceUnavailable as error:
+        await session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Permission configuration source is unavailable.",
+        ) from error
     except (LookupError, ValueError, OSError, SyntaxError) as error:
         await session.rollback()
         raise _error_response(error if isinstance(error, (LookupError, ValueError)) else ValueError(str(error))) from error

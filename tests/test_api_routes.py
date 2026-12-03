@@ -11,6 +11,7 @@ from os_acm.routes import access_control as routes
 from os_acm.routes.access_control import router
 from os_acm.schema import ServiceCreate, UserRoleAssignment
 from os_acm.services.permissions import load_permission_config
+from os_acm.services.permission_sources import PermissionConfigSourceUnavailable
 
 
 class FakeSession:
@@ -92,6 +93,35 @@ async def test_register_service_route_returns_status_for_create_or_update(
     assert result is service
     assert response.status_code == expected_status
     assert session.committed is True
+
+
+@pytest.mark.asyncio
+async def test_register_service_route_reports_github_unavailable(monkeypatch):
+    session = FakeSession()
+    response = Response()
+
+    async def unavailable(*_args):
+        raise PermissionConfigSourceUnavailable("GitHub unavailable")
+
+    monkeypatch.setattr(routes, "register_service_with_status", unavailable)
+
+    with pytest.raises(HTTPException) as error:
+        await routes.register_service_route(
+            ServiceCreate(
+                identifier="auth",
+                name="Auth",
+                permission_config_path=(
+                    "https://github.com/LA-Lets/auth/blob/main/"
+                    "os_auth/integration/acm_permissions.py"
+                ),
+            ),
+            response=response,
+            session=session,
+            _current_user=object(),
+        )
+
+    assert error.value.status_code == 503
+    assert session.rolled_back is True
 
 
 @pytest.mark.asyncio

@@ -1,24 +1,18 @@
-from pathlib import Path
+import asyncio
 from datetime import datetime, timezone
 from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from os_acm.core.config import settings
 from os_acm.model import Permission, Service
+from os_acm.services.permission_sources import resolve_permission_config_path
 
 _UNSET = object()
 
 
 def _trusted_path(path: str) -> str:
-    candidate = Path(path).expanduser().resolve()
-    root = Path(settings.permission_config_root).expanduser().resolve()
-    if root not in candidate.parents and candidate != root:
-        raise ValueError("Permission configuration path is outside the trusted root")
-    if candidate.suffix != ".py" or not candidate.is_file():
-        raise ValueError("Permission configuration path must be an existing Python file")
-    return str(candidate)
+    return resolve_permission_config_path(path)
 
 
 async def register_service_with_status(
@@ -28,7 +22,7 @@ async def register_service_with_status(
     permission_config_path: str,
     description: str | None = None,
 ) -> tuple[Service, bool]:
-    path = _trusted_path(permission_config_path)
+    path = await asyncio.to_thread(_trusted_path, permission_config_path)
     service = await session.scalar(select(Service).where(Service.identifier == identifier))
     created = service is None
     if service is None:
@@ -87,7 +81,9 @@ async def update_service(
     if permission_config_path is not _UNSET:
         if permission_config_path is None:
             raise ValueError("Permission configuration path cannot be empty")
-        service.permission_config_path = _trusted_path(permission_config_path)
+        service.permission_config_path = await asyncio.to_thread(
+            _trusted_path, permission_config_path
+        )
     await session.flush()
     return service
 

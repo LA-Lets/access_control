@@ -277,7 +277,8 @@ Request body: none.
 Response: `200 OK`, an array of [`RoleRead`](#roleread).
 
 Permission definitions cannot be created manually through the API. They must
-come from a trusted service configuration file.
+come from a trusted local configuration file or the supported pinned Auth
+GitHub source.
 
 ## Service routes
 
@@ -286,8 +287,13 @@ come from a trusted service configuration file.
 Permission: `access_control.service.create`
 
 Registers a service or reactivates/updates an existing service identifier.
-The configuration path must be an existing `.py` file under
-`PERMISSION_CONFIG_ROOT`.
+The configuration source can be either an existing `.py` file under
+`PERMISSION_CONFIG_ROOT`, or the Auth permission file on GitHub:
+`https://github.com/LA-Lets/auth/blob/main/os_auth/integration/acm_permissions.py`.
+For GitHub sources, ACM resolves `main` to a commit SHA during registration
+and stores a pinned `raw.githubusercontent.com` URL. The source must be the
+specified file in the `LA-Lets/auth` repository; arbitrary hosts and paths
+are rejected.
 
 Request:
 
@@ -296,7 +302,7 @@ Request:
   "identifier": "tms",
   "name": "Task Management System",
   "description": "TMS authorization service",
-  "permission_config_path": "/opt/acm/permissions/tms.py"
+  "permission_config_path": "https://github.com/LA-Lets/auth/blob/main/os_auth/integration/acm_permissions.py"
 }
 ```
 
@@ -327,7 +333,7 @@ Response: `200 OK`, [`ServiceRead`](#serviceread).
 
 Permission: `access_control.service.update`
 
-Updates service metadata and, optionally, its trusted permission-file path.
+Updates service metadata and, optionally, its permission configuration source.
 
 Request:
 
@@ -339,8 +345,9 @@ Request:
 }
 ```
 
-All fields are optional. The path must remain under
-`PERMISSION_CONFIG_ROOT` and point to an existing Python file.
+All fields are optional. Local paths must remain under
+`PERMISSION_CONFIG_ROOT` and point to an existing Python file. Supplying the
+Auth GitHub URL resolves and stores a new pinned commit source.
 
 Response: `200 OK`, [`ServiceRead`](#serviceread).
 
@@ -378,8 +385,9 @@ Response: `200 OK`, an array of [`PermissionRead`](#permissionread).
 
 Permission: `access_control.service.permissions.synchronize`
 
-Reads `add_permission("name", "description")` declarations from the trusted
-configuration file using AST parsing. It creates new permissions, reactivates
+Reads `add_permission("name", "description")` declarations from the local or
+pinned GitHub configuration using AST parsing without executing the file. It
+creates new permissions, reactivates
 existing declarations, updates descriptions, and marks omitted permissions
 inactive without deleting role relationships.
 

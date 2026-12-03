@@ -338,7 +338,12 @@ Assume you are integrating TMS.
 
 ### Step 10.1: Create a trusted permission file
 
-Create `tms_permissions.py` inside `PERMISSION_CONFIG_ROOT`:
+Create `tms_permissions.py` inside `PERMISSION_CONFIG_ROOT`, or use the
+supported Auth GitHub permission source:
+`https://github.com/LA-Lets/auth/blob/main/os_auth/integration/acm_permissions.py`.
+When registering that URL, ACM resolves `main` to a commit SHA and stores the
+pinned source. To use a newer commit later, register/update the service with
+the branch URL again before synchronizing.
 
 ```python
 from app.integration import add_permission

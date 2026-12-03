@@ -13,6 +13,7 @@ from os_acm.services import (
     synchronize_permissions,
 )
 from os_acm.services.permissions import load_permission_config, validate_permission_name
+from os_acm.services import permission_sources
 
 
 async def _service(session, identifier="orders", config_path="not-used.py"):
@@ -124,3 +125,74 @@ async def test_permission_config_loader_deduplicates_declarations(tmp_path):
     )
 
     assert load_permission_config(str(config)) == [("orders.read", "Read")]
+
+
+def test_github_branch_source_is_pinned_to_a_commit(monkeypatch):
+    commit_sha = "a" * 40
+    requests = []
+
+    def request_github(host, path, headers):
+        requests.append((host, path))
+        if host == "api.github.com":
+            return ('{"object":{"sha":"' + commit_sha + '"}}').encode()
+        return b'add_permission("auth.users.list", "List Auth users")\n'
+
+    monkeypatch.setattr(permission_sources, "_request_github", request_github)
+
+    path = permission_sources.resolve_permission_config_path(
+        "https://github.com/LA-Lets/auth/blob/main/"
+        "os_auth/integration/acm_permissions.py"
+    )
+
+    assert path == (
+        "https://raw.githubusercontent.com/LA-Lets/auth/"
+        f"{commit_sha}/os_auth/integration/acm_permissions.py"
+    )
+    assert requests[0] == ("api.github.com", "/repos/LA-Lets/auth/git/ref/heads/main")
+    assert requests[1][0] == "raw.githubusercontent.com"
+
+
+def test_github_pinned_permission_config_is_parsed_on_sync_source(monkeypatch):
+    commit_sha = "b" * 40
+    source = (
+        "add_permission('auth.users.register', 'Register Auth users')\n"
+        "add_permission('auth.users.list', 'List Auth users')\n"
+    )
+    requests = []
+
+    def request_github(host, path, headers):
+        requests.append((host, path))
+        return source.encode()
+
+    monkeypatch.setattr(permission_sources, "_request_github", request_github)
+
+    declarations = load_permission_config(
+        "https://raw.githubusercontent.com/LA-Lets/auth/"
+        f"{commit_sha}/os_auth/integration/acm_permissions.py"
+    )
+
+    assert declarations == [
+        ("auth.users.register", "Register Auth users"),
+        ("auth.users.list", "List Auth users"),
+    ]
+    assert requests == [
+        (
+            "raw.githubusercontent.com",
+            f"/LA-Lets/auth/{commit_sha}/os_auth/integration/acm_permissions.py",
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "https://github.com/other/repo/blob/main/permissions.py",
+        "https://raw.githubusercontent.com/LA-Lets/auth/main/"
+        "os_auth/integration/acm_permissions.py",
+        "http://github.com/LA-Lets/auth/blob/main/"
+        "os_auth/integration/acm_permissions.py",
+    ],
+)
+def test_permission_sources_reject_untrusted_or_unpinned_urls(source):
+    with pytest.raises(ValueError):
+        permission_sources.resolve_permission_config_path(source)

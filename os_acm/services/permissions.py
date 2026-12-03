@@ -1,11 +1,13 @@
+import asyncio
 import ast
 import re
 from collections.abc import Iterable
-from pathlib import Path
+
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from os_acm.model import Permission, Role, RolePermission, Service
+from os_acm.services.permission_sources import read_permission_config_source
 
 PERMISSION_PATTERN = re.compile(r"^[a-z0-9]+(?:[._-][a-z0-9]+)+$")
 
@@ -82,7 +84,7 @@ async def list_permission_roles(session: AsyncSession, permission_id) -> list[Ro
 
 
 def load_permission_config(path: str) -> list[tuple[str, str | None]]:
-    source = Path(path).read_text(encoding="utf-8")
+    source = read_permission_config_source(path)
     tree = ast.parse(source, filename=path)
     declarations: list[tuple[str, str | None]] = []
     for node in ast.walk(tree):
@@ -105,7 +107,9 @@ def load_permission_config(path: str) -> list[tuple[str, str | None]]:
 
 
 async def synchronize_permissions(session: AsyncSession, service: Service) -> list[Permission]:
-    declarations = load_permission_config(service.permission_config_path)
+    declarations = await asyncio.to_thread(
+        load_permission_config, service.permission_config_path
+    )
     names = {name for name, _ in declarations}
     conflicting = await session.scalar(
         select(Permission)
