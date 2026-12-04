@@ -45,9 +45,7 @@ def resolve_permission_config_path(path: str) -> str:
         return pinned_url
 
     if source.startswith(("https://", "http://")) or "://" in source:
-        raise ValueError(
-            "Remote permission sources must be the Auth GitHub permission file."
-        )
+        raise ValueError("Remote permission sources must be the Auth GitHub permission file.")
 
     candidate = Path(source).expanduser().resolve()
     root = Path(settings.permission_config_root).expanduser().resolve()
@@ -88,9 +86,7 @@ def _resolve_commit_sha() -> str:
     obj = payload.get("object") if isinstance(payload, dict) else None
     sha = obj.get("sha") if isinstance(obj, dict) else None
     if not isinstance(sha, str) or _COMMIT_SHA.fullmatch(sha) is None:
-        raise PermissionConfigSourceUnavailable(
-            "GitHub did not return a valid commit SHA."
-        )
+        raise PermissionConfigSourceUnavailable("GitHub did not return a valid commit SHA.")
     return sha.lower()
 
 
@@ -121,9 +117,7 @@ def _request_github(host: str, path: str, headers: dict[str, str]) -> bytes:
         if response.status == 404:
             raise ValueError("The Auth permission file or GitHub ref was not found.")
         if response.status != 200:
-            raise PermissionConfigSourceUnavailable(
-                f"GitHub returned HTTP {response.status}."
-            )
+            raise PermissionConfigSourceUnavailable(f"GitHub returned HTTP {response.status}.")
         content = response.read(_MAX_CONFIG_BYTES + 1)
         if len(content) > _MAX_CONFIG_BYTES:
             raise ValueError("Permission configuration exceeds the 64 KiB limit.")

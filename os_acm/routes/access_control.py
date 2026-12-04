@@ -10,10 +10,10 @@ from os_acm.schema import (
     AuthorizationCheckRequest,
     AuthorizationCheckResponse,
     PermissionRead,
-    ServiceActiveUpdate,
     RoleCreate,
     RoleRead,
     RoleUpdate,
+    ServiceActiveUpdate,
     ServiceCreate,
     ServiceRead,
     ServiceUpdate,
@@ -25,13 +25,17 @@ from os_acm.services.access import (
     require_active_auth_identity,
     require_permission,
 )
+from os_acm.services.bootstrap import (
+    ACM_SERVICE_IDENTIFIER,
+    migrate_legacy_acm_permission_grants,
+)
+from os_acm.services.permission_sources import PermissionConfigSourceUnavailable
 from os_acm.services.permissions import (
     get_permission,
     list_permission_roles,
     list_permissions,
     synchronize_permissions,
 )
-from os_acm.services.permission_sources import PermissionConfigSourceUnavailable
 from os_acm.services.roles import (
     ROLE_PERMISSION_ASSIGN_ANY_PERMISSION,
     assign_permission,
@@ -39,17 +43,13 @@ from os_acm.services.roles import (
     clone_role,
     create_role,
     delete_role,
-    list_role_permissions,
     get_user_role,
+    list_role_permissions,
     list_role_users,
     list_roles,
     remove_permission,
     remove_role,
     update_role,
-)
-from os_acm.services.bootstrap import (
-    ACM_SERVICE_IDENTIFIER,
-    migrate_legacy_acm_permission_grants,
 )
 from os_acm.services.services import (
     get_service,
@@ -78,9 +78,7 @@ SERVICE_READ_PERMISSION = "access_control.service.read"
 SERVICE_UPDATE_PERMISSION = "access_control.service.update"
 SERVICE_ACTIVE_UPDATE_PERMISSION = "access_control.service.active.update"
 SERVICE_PERMISSIONS_LIST_PERMISSION = "access_control.service.permissions.list"
-SERVICE_PERMISSIONS_SYNCHRONIZE_PERMISSION = (
-    "access_control.service.permissions.synchronize"
-)
+SERVICE_PERMISSIONS_SYNCHRONIZE_PERMISSION = "access_control.service.permissions.synchronize"
 LEGACY_SERVICE_MANAGE_PERMISSION = "access_control.service.manage"
 USER_ROLE_ASSIGN_PERMISSION = "access_control.user_role.assign"
 USER_ROLE_READ_PERMISSION = "access_control.user_role.read"
@@ -147,9 +145,7 @@ def _error_response(error: LookupError | ValueError | PermissionError) -> HTTPEx
 
 
 def _actor_user_id(current_user: object) -> UUID:
-    user_id = getattr(current_user, "user_id", None) or getattr(
-        current_user, "id", None
-    )
+    user_id = getattr(current_user, "user_id", None) or getattr(current_user, "id", None)
     if not isinstance(user_id, UUID):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -165,9 +161,7 @@ async def create_role_route(
     current_user=Depends(require_permission(ROLE_CREATE_PERMISSION)),
 ) -> RoleRead:
     try:
-        role = await create_role(
-            session, payload.name, payload.description
-        )
+        role = await create_role(session, payload.name, payload.description)
         await session.commit()
         return role
     except (LookupError, ValueError) as error:
@@ -233,9 +227,7 @@ async def register_service_route(
             payload.description,
         )
         await session.commit()
-        response.status_code = (
-            status.HTTP_201_CREATED if created else status.HTTP_200_OK
-        )
+        response.status_code = status.HTTP_201_CREATED if created else status.HTTP_200_OK
         return service
     except (LookupError, ValueError) as error:
         await session.rollback()
@@ -322,7 +314,9 @@ async def service_permissions_route(
     try:
         permissions = await list_service_permissions(session, service_id, include_inactive=True)
         if active is not None:
-            permissions = [permission for permission in permissions if permission.is_active is active]
+            permissions = [
+                permission for permission in permissions if permission.is_active is active
+            ]
         return permissions
     except LookupError as error:
         raise _error_response(error) from error
@@ -357,7 +351,9 @@ async def synchronize_service_route(
         ) from error
     except (LookupError, ValueError, OSError, SyntaxError) as error:
         await session.rollback()
-        raise _error_response(error if isinstance(error, (LookupError, ValueError)) else ValueError(str(error))) from error
+        raise _error_response(
+            error if isinstance(error, (LookupError, ValueError)) else ValueError(str(error))
+        ) from error
 
 
 @router.put("/users/{user_id}/role", response_model=UserRoleRead)
@@ -450,7 +446,9 @@ async def assign_permission_route(
         raise _error_response(error) from error
 
 
-@router.delete("/roles/{role_id}/permissions/{permission_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/roles/{role_id}/permissions/{permission_id}", status_code=status.HTTP_204_NO_CONTENT
+)
 async def remove_permission_route(
     role_id: UUID,
     permission_id: UUID,
@@ -542,5 +540,3 @@ async def delete_role_route(
     except (LookupError, ValueError, PermissionError) as error:
         await session.rollback()
         raise _error_response(error) from error
-
-

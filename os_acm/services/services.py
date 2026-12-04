@@ -1,5 +1,5 @@
 import asyncio
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy import select
@@ -88,14 +88,12 @@ async def update_service(
     return service
 
 
-async def set_service_active(
-    session: AsyncSession, service_id: UUID, active: bool
-) -> Service:
+async def set_service_active(session: AsyncSession, service_id: UUID, active: bool) -> Service:
     service = await session.get(Service, service_id)
     if service is None:
         raise LookupError("Service not found")
     service.is_active = active
-    service.deleted_at = None if active else datetime.now(timezone.utc)
+    service.deleted_at = None if active else datetime.now(UTC)
     await session.flush()
     return service
 
@@ -106,7 +104,9 @@ async def list_service_permissions(
     service = await session.get(Service, service_id)
     if service is None:
         raise LookupError("Service not found")
-    statement = select(Permission).where(Permission.service_id == service_id).order_by(Permission.name)
+    statement = (
+        select(Permission).where(Permission.service_id == service_id).order_by(Permission.name)
+    )
     if not include_inactive:
         statement = statement.where(Permission.is_active.is_(True))
     return list((await session.scalars(statement)).all())

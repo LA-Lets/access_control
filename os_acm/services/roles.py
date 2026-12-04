@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy import delete, select
@@ -51,14 +51,12 @@ async def _ensure_can_manage_role(
 ) -> None:
     if actor_user_id is None:
         return
-    actor_role, actor_permissions, actor_is_admin, actor_has_assign_any = (
-        await _get_actor_context(session, actor_user_id)
+    actor_role, actor_permissions, actor_is_admin, actor_has_assign_any = await _get_actor_context(
+        session, actor_user_id
     )
     if _is_admin_role(target_role):
         if not actor_is_admin:
-            raise PermissionError(
-                "Only ACM Administrator can manage the ACM Administrator role"
-            )
+            raise PermissionError("Only ACM Administrator can manage the ACM Administrator role")
         return
     if not allow_self_role and actor_role is not None and actor_role.id == target_role.id:
         raise PermissionError("Cannot modify your own assigned role")
@@ -68,9 +66,7 @@ async def _ensure_can_manage_role(
         raise PermissionError("Caller has no active role")
     target_permissions = await _get_role_permission_names(session, target_role.id)
     if not target_permissions.issubset(actor_permissions):
-        raise PermissionError(
-            "Cannot manage a role containing permissions you do not hold"
-        )
+        raise PermissionError("Cannot manage a role containing permissions you do not hold")
     if extra_permission_name is not None and extra_permission_name not in actor_permissions:
         raise PermissionError("Cannot manage a permission you do not hold")
 
@@ -215,7 +211,7 @@ async def delete_role(
     if await session.scalar(select(UserRole.user_id).where(UserRole.role_id == role_id).limit(1)):
         raise ValueError("Cannot delete a role assigned to users")
     role.is_active = False
-    role.deleted_at = datetime.now(timezone.utc)
+    role.deleted_at = datetime.now(UTC)
     await session.flush()
 
 

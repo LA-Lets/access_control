@@ -107,9 +107,7 @@ async def migrate_legacy_acm_permission_grants(
             )
         ).all()
     )
-    targets_by_name = {
-        permission.name: permission for permission in target_permissions
-    }
+    targets_by_name = {permission.name: permission for permission in target_permissions}
     if set(targets_by_name) != target_names:
         raise ValueError(
             "All route-specific ACM permissions must be synchronized before migrating grants."
@@ -121,9 +119,7 @@ async def migrate_legacy_acm_permission_grants(
     assignments = list(
         (
             await session.scalars(
-                select(RolePermission).where(
-                    RolePermission.permission_id.in_(legacy_ids)
-                )
+                select(RolePermission).where(RolePermission.permission_id.in_(legacy_ids))
             )
         ).all()
     )
@@ -168,10 +164,13 @@ async def bootstrap_administrator(
     user_id: UUID | str | None = None,
 ) -> bool:
     """Assign the Administrator role to an explicit, verified Auth user_id."""
-    resolved_user_id = UUID(str(user_id)) if user_id is not None else settings.bootstrap_admin_user_id
+    resolved_user_id = (
+        UUID(str(user_id)) if user_id is not None else settings.bootstrap_admin_user_id
+    )
     if resolved_user_id is None:
         raise ValueError(
-            "Bootstrap requires an explicit Auth user_id. Supply bootstrap_administrator(user_id=...) or settings.bootstrap_admin_user_id."
+            "Bootstrap requires an explicit Auth user_id. Supply "
+            "bootstrap_administrator(user_id=...) or settings.bootstrap_admin_user_id."
         )
 
     existing_assignment = await session.get(UserRole, resolved_user_id)
@@ -186,9 +185,7 @@ async def bootstrap_administrator(
 
     permissions = list(
         (
-            await session.scalars(
-                select(Permission).where(Permission.name.in_(ADMIN_PERMISSIONS))
-            )
+            await session.scalars(select(Permission).where(Permission.name.in_(ADMIN_PERMISSIONS)))
         ).all()
     )
     if len(permissions) != len(ADMIN_PERMISSIONS):

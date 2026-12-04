@@ -15,9 +15,7 @@ class AuthIntegration(Protocol):
     get_current_user: Callable[..., Awaitable[VerifiedIdentity]]
 
 
-async def assign_default_role(
-    session: AsyncSession, user_id: UUID, default_role_id: UUID
-) -> None:
+async def assign_default_role(session: AsyncSession, user_id: UUID, default_role_id: UUID) -> None:
     await assign_role(session, user_id, default_role_id)
     await session.flush()
 

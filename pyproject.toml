@@ -41,3 +41,24 @@ include = ["os_acm*"]
 
 [tool.ruff]
 line-length = 100
+target-version = "py311"
+extend-exclude = ["tests", "testsprite_tests", "build", "**/test_*.py", "**/conftest.py"]
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "UP", "B"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["os_auth", "os_acm"]
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = [
+  "fastapi.Depends", "fastapi.Security", "fastapi.Query", "fastapi.Path",
+  "fastapi.Body", "fastapi.Header", "fastapi.Cookie",
+  # Dependency factories: called once at import time to build a FastAPI dependency.
+  "os_auth.utils.acm.require_acm_permission",
+  "os_acm.services.access.require_permission",
+  "os_acm.integration.permissions.require_permission",
+]
+
+[tool.ruff.format]
+quote-style = "double"

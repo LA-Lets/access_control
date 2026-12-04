@@ -163,7 +163,9 @@ def require_permission(
         if user_id is None:
             user_id = getattr(current_user, "id", None)
         if user_id is None:
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid authenticated user")
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid authenticated user"
+            )
         if not await check_permissions(session, user_id, permissions, condition):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden")
         return current_user

@@ -13,8 +13,12 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from os_acm.core.config import settings
 from os_acm.core.database import SessionFactory
 from os_acm.model import Permission, Role, RolePermission, Service, UserRole
-from os_acm.services import bootstrap_administrator, load_permission_config
-from os_acm.services import register_service, synchronize_permissions
+from os_acm.services import (
+    bootstrap_administrator,
+    load_permission_config,
+    register_service,
+    synchronize_permissions,
+)
 from os_acm.services.bootstrap import (
     ACM_SERVICE_IDENTIFIER,
     ADMIN_PERMISSIONS,
@@ -140,22 +144,15 @@ def _permission_configuration() -> tuple[Path, dict[str, str | None]]:
     ).resolve()
     trusted_root = Path(settings.permission_config_root).expanduser().resolve()
     if trusted_root not in permission_file.parents:
-        raise BootstrapRefused(
-            "The ACM permission file is outside PERMISSION_CONFIG_ROOT."
-        )
+        raise BootstrapRefused("The ACM permission file is outside PERMISSION_CONFIG_ROOT.")
 
     try:
         declarations = load_permission_config(str(permission_file))
     except (OSError, SyntaxError, ValueError) as error:
-        raise BootstrapRefused(
-            "The ACM permission file could not be parsed."
-        ) from error
+        raise BootstrapRefused("The ACM permission file could not be parsed.") from error
 
     descriptions = dict(declarations)
-    if (
-        len(declarations) != len(ADMIN_PERMISSIONS)
-        or set(descriptions) != set(ADMIN_PERMISSIONS)
-    ):
+    if len(declarations) != len(ADMIN_PERMISSIONS) or set(descriptions) != set(ADMIN_PERMISSIONS):
         raise BootstrapRefused(
             "The ACM permission file must declare exactly the ACM route permissions."
         )
@@ -235,12 +232,9 @@ def _is_expected_completed_state(
     ):
         return False
 
-    expected_role_permissions = {
-        (role.id, permission.id) for permission in permissions
-    }
+    expected_role_permissions = {(role.id, permission.id) for permission in permissions}
     if {
-        (assignment.role_id, assignment.permission_id)
-        for assignment in role_permissions
+        (assignment.role_id, assignment.permission_id) for assignment in role_permissions
     } != expected_role_permissions:
         return False
 

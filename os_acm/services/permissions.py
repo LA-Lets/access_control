@@ -1,5 +1,5 @@
-import asyncio
 import ast
+import asyncio
 import re
 from collections.abc import Iterable
 
@@ -96,7 +96,9 @@ def load_permission_config(path: str) -> list[tuple[str, str | None]]:
             raise ValueError("Permission names must be string literals")
         description = None
         if len(node.args) > 1:
-            if not isinstance(node.args[1], ast.Constant) or not isinstance(node.args[1].value, str):
+            if not isinstance(node.args[1], ast.Constant) or not isinstance(
+                node.args[1].value, str
+            ):
                 raise ValueError("Permission descriptions must be string literals")
             description = node.args[1].value
         declarations.append((validate_permission_name(node.args[0].value), description))
@@ -107,9 +109,7 @@ def load_permission_config(path: str) -> list[tuple[str, str | None]]:
 
 
 async def synchronize_permissions(session: AsyncSession, service: Service) -> list[Permission]:
-    declarations = await asyncio.to_thread(
-        load_permission_config, service.permission_config_path
-    )
+    declarations = await asyncio.to_thread(load_permission_config, service.permission_config_path)
     names = {name for name, _ in declarations}
     conflicting = await session.scalar(
         select(Permission)

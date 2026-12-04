@@ -3,6 +3,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+
 class PermissionRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -27,6 +28,7 @@ class ServiceRead(ServiceCreate):
     id: UUID
     is_active: bool
     deleted_at: datetime | None = None
+
 
 class ServiceUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=150)

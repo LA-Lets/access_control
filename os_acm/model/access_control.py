@@ -23,9 +23,7 @@ class Permission(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     name = Column(String(255), unique=True, nullable=False)
     description = Column(String(500))
-    service_id = Column(
-        Uuid, ForeignKey("services.id", ondelete="RESTRICT"), nullable=False
-    )
+    service_id = Column(Uuid, ForeignKey("services.id", ondelete="RESTRICT"), nullable=False)
     is_active = Column(Boolean, default=True, server_default="true", nullable=False)
     metadata_json = Column(Text)
 
@@ -55,12 +53,8 @@ class Role(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 class RolePermission(Base):
     __tablename__ = "role_permissions"
 
-    role_id = Column(
-        Uuid, ForeignKey("roles.id", ondelete="CASCADE"), primary_key=True
-    )
-    permission_id = Column(
-        Uuid, ForeignKey("permissions.id", ondelete="CASCADE"), primary_key=True
-    )
+    role_id = Column(Uuid, ForeignKey("roles.id", ondelete="CASCADE"), primary_key=True)
+    permission_id = Column(Uuid, ForeignKey("permissions.id", ondelete="CASCADE"), primary_key=True)
 
     role = relationship("Role", back_populates="permissions")
     permission = relationship("Permission", back_populates="roles")
@@ -70,12 +64,8 @@ class UserRole(Base):
     __tablename__ = "user_roles"
 
     user_id = Column(Uuid, primary_key=True)
-    role_id = Column(
-        Uuid, ForeignKey("roles.id", ondelete="RESTRICT"), nullable=False
-    )
-    assigned_at = Column(
-        DateTime(timezone=True), server_default=func.now(), nullable=False
-    )
+    role_id = Column(Uuid, ForeignKey("roles.id", ondelete="RESTRICT"), nullable=False)
+    assigned_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
     role = relationship("Role", back_populates="users")
 
