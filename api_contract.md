@@ -171,10 +171,14 @@ Response: `204 No Content`.
 
 ### `PUT /access-control/roles/{role_id}/permissions/{permission_id}`
 
-Permission: `access_control.role.permission.assign`
+Permission: `access_control.role.permission.assign` or
+`access_control.role.permission.assign_any`
 
 Assigns an active permission to an active role. Repeating the request is
-idempotent.
+idempotent. Callers without `access_control.role.permission.assign_any` can only
+assign permissions that they already hold via their own active role (on an
+active service); attempting to assign an unheld permission returns
+`403 Forbidden`.
 
 Request body: none.
 
@@ -491,7 +495,9 @@ from app.services import (
   assigned roles.
 - `list_roles(session, include_inactive=False) -> list[Role]`
 - `list_role_permissions(session, role_id) -> list[Permission]`
-- `assign_permission(session, role_id, permission_id) -> None`
+- `assign_permission(session, role_id, permission_id, *, actor_user_id=None) -> None`
+  (when `actor_user_id` is supplied, raises `PermissionError` unless the actor
+  holds the target permission or `access_control.role.permission.assign_any`)
 - `remove_permission(session, role_id, permission_id) -> None`
 - `assign_role(session, user_id, role_id) -> UserRole` creates or replaces
   the user's single assignment.

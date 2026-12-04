@@ -33,6 +33,7 @@ from os_acm.services.permissions import (
 )
 from os_acm.services.permission_sources import PermissionConfigSourceUnavailable
 from os_acm.services.roles import (
+    ROLE_PERMISSION_ASSIGN_ANY_PERMISSION,
     assign_permission,
     assign_role,
     clone_role,
@@ -397,11 +398,38 @@ async def assign_permission_route(
     role_id: UUID,
     permission_id: UUID,
     session: AsyncSession = Depends(get_db),
-    current_user=Depends(require_permission(ROLE_PERMISSION_ASSIGN_PERMISSION)),
+    current_user=Depends(
+        require_permission(
+            [
+                ROLE_PERMISSION_ASSIGN_PERMISSION,
+                ROLE_PERMISSION_ASSIGN_ANY_PERMISSION,
+            ],
+            condition="ANY",
+        )
+    ),
 ) -> None:
+    actor_user_id = getattr(current_user, "user_id", None) or getattr(
+        current_user, "id", None
+    )
+    if actor_user_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid authenticated user",
+        )
     try:
-        await assign_permission(session, role_id, permission_id)
+        await assign_permission(
+            session,
+            role_id,
+            permission_id,
+            actor_user_id=actor_user_id,
+        )
         await session.commit()
+    except PermissionError as error:
+        await session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(error),
+        ) from error
     except (LookupError, ValueError) as error:
         await session.rollback()
         raise _error_response(error) from error

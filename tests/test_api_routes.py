@@ -53,9 +53,19 @@ def test_each_access_control_route_has_a_distinct_declared_permission():
                 routes.SERVICE_PERMISSIONS_SYNCHRONIZE_PERMISSION,
                 routes.LEGACY_SERVICE_MANAGE_PERMISSION,
             ]
+            required_permissions.append(route_permissions[0])
+        elif (
+            route.path == "/access-control/roles/{role_id}/permissions/{permission_id}"
+            and "PUT" in route.methods
+        ):
+            assert route_permissions == [
+                routes.ROLE_PERMISSION_ASSIGN_PERMISSION,
+                routes.ROLE_PERMISSION_ASSIGN_ANY_PERMISSION,
+            ]
+            required_permissions.extend(route_permissions)
         else:
             assert len(route_permissions) == 1
-        required_permissions.append(route_permissions[0])
+            required_permissions.append(route_permissions[0])
 
     permission_file = (
         Path(__file__).parents[1]
@@ -66,7 +76,6 @@ def test_each_access_control_route_has_a_distinct_declared_permission():
     declared_names = {
         name for name, _ in load_permission_config(str(permission_file))
     }
-    assert len(required_permissions) + len(internal_routes) == len(api_routes)
     assert len(internal_routes) == 1
     assert len(set(required_permissions)) == len(required_permissions)
     assert set(required_permissions) == declared_names
@@ -248,3 +257,58 @@ async def test_role_permissions_route_maps_unknown_role_to_404(monkeypatch):
         await routes.role_permissions_route(uuid4(), session=FakeSession())
 
     assert not_found.value.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_assign_permission_route_passes_actor_and_maps_permission_error_to_403(
+    monkeypatch,
+):
+    role_id = uuid4()
+    permission_id = uuid4()
+    actor_id = uuid4()
+    session = FakeSession()
+    calls = []
+
+    async def assign(session_arg, r_id, p_id, *, actor_user_id=None):
+        calls.append((session_arg, r_id, p_id, actor_user_id))
+
+    monkeypatch.setattr(routes, "assign_permission", assign)
+    await routes.assign_permission_route(
+        role_id,
+        permission_id,
+        session=session,
+        current_user=SimpleNamespace(user_id=actor_id),
+    )
+
+    assert calls == [(session, role_id, permission_id, actor_id)]
+    assert session.committed is True
+
+    failing_session = FakeSession()
+
+    async def deny(*_args, **_kwargs):
+        raise PermissionError("Cannot assign a permission you do not hold")
+
+    monkeypatch.setattr(routes, "assign_permission", deny)
+    with pytest.raises(HTTPException) as forbidden:
+        await routes.assign_permission_route(
+            role_id,
+            permission_id,
+            session=failing_session,
+            current_user=SimpleNamespace(user_id=actor_id),
+        )
+
+    assert forbidden.value.status_code == 403
+    assert failing_session.rolled_back is True
+
+
+@pytest.mark.asyncio
+async def test_assign_permission_route_rejects_user_without_uuid():
+    with pytest.raises(HTTPException) as unauthenticated:
+        await routes.assign_permission_route(
+            uuid4(),
+            uuid4(),
+            session=FakeSession(),
+            current_user=object(),
+        )
+
+    assert unauthenticated.value.status_code == 401

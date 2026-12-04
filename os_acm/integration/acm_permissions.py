@@ -10,6 +10,10 @@ add_permission(
     "Assign permissions to ACM roles",
 )
 add_permission(
+    "access_control.role.permission.assign_any",
+    "Assign any active permission to ACM roles",
+)
+add_permission(
     "access_control.role.permission.remove",
     "Remove permissions from ACM roles",
 )

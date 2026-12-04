@@ -5,7 +5,9 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from os_acm.model import Permission, Role, RolePermission, UserRole
+from os_acm.services.access import check_permissions
 
+ROLE_PERMISSION_ASSIGN_ANY_PERMISSION = "access_control.role.permission.assign_any"
 _UNSET = object()
 
 
@@ -122,11 +124,22 @@ async def assign_permission(
     session: AsyncSession,
     role_id: UUID,
     permission_id: UUID,
+    *,
+    actor_user_id: UUID | None = None,
 ) -> None:
     await _get_active_role(session, role_id)
     permission = await session.get(Permission, permission_id)
     if permission is None or not permission.is_active:
         raise LookupError("Permission not found")
+    if actor_user_id is not None:
+        can_assign = await check_permissions(
+            session,
+            actor_user_id,
+            [permission.name, ROLE_PERMISSION_ASSIGN_ANY_PERMISSION],
+            "ANY",
+        )
+        if not can_assign:
+            raise PermissionError("Cannot assign a permission you do not hold")
     if await session.get(RolePermission, (role_id, permission_id)) is None:
         session.add(RolePermission(role_id=role_id, permission_id=permission_id))
         await session.flush()

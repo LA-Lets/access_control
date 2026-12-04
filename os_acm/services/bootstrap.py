@@ -5,7 +5,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from os_acm.core.config import settings
 from os_acm.model import Permission, Role, RolePermission, Service, UserRole
-from os_acm.services.roles import assign_role, create_role
+from os_acm.services.roles import (
+    ROLE_PERMISSION_ASSIGN_ANY_PERMISSION,
+    assign_role,
+    create_role,
+)
 
 ACM_SERVICE_IDENTIFIER = "access_control"
 ADMIN_ROLE_NAME = "ACM Administrator"
@@ -17,6 +21,7 @@ LEGACY_PERMISSION_MIGRATIONS = {
         "access_control.role.clone",
         "access_control.role.delete",
         "access_control.role.permission.assign",
+        ROLE_PERMISSION_ASSIGN_ANY_PERMISSION,
         "access_control.role.permission.remove",
         "access_control.role.permissions.list",
     ),
@@ -48,6 +53,7 @@ ADMIN_PERMISSIONS = (
     "access_control.role.clone",
     "access_control.role.delete",
     "access_control.role.permission.assign",
+    ROLE_PERMISSION_ASSIGN_ANY_PERMISSION,
     "access_control.role.permission.remove",
     "access_control.role.permissions.list",
     "access_control.permission.list",

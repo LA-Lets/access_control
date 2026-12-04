@@ -249,6 +249,9 @@ async def test_user_role_assignment_rejects_missing_and_inactive_roles(session):
         await assign_role(session, user_id, role.id)
 
 
+from os_acm.services.roles import ROLE_PERMISSION_ASSIGN_ANY_PERMISSION
+
+
 @pytest.mark.asyncio
 async def test_inactive_assigned_role_is_not_returned(session):
     role = await create_role(session, "Inactive")
@@ -258,3 +261,84 @@ async def test_inactive_assigned_role_is_not_returned(session):
     await session.flush()
 
     assert await get_user_role(session, user_id) is None
+
+
+@pytest.mark.asyncio
+async def test_assign_permission_with_actor_requires_holding_permission_or_assign_any(session):
+    service = Service(
+        identifier="orders",
+        name="Orders",
+        permission_config_path="not-used.py",
+    )
+    session.add(service)
+    await session.flush()
+
+    held_perm = Permission(name="orders.read", service_id=service.id)
+    unheld_perm = Permission(name="orders.delete", service_id=service.id)
+    assign_any_perm = Permission(
+        name=ROLE_PERMISSION_ASSIGN_ANY_PERMISSION,
+        service_id=service.id,
+    )
+    session.add_all([held_perm, unheld_perm, assign_any_perm])
+    await session.flush()
+
+    actor_role = await create_role(session, "Delegator")
+    target_role = await create_role(session, "Target")
+    await assign_permission(session, actor_role.id, held_perm.id)
+
+    actor_id = uuid4()
+    await assign_role(session, actor_id, actor_role.id)
+
+    # Actor can assign a permission they already hold
+    await assign_permission(
+        session, target_role.id, held_perm.id, actor_user_id=actor_id
+    )
+    assert await session.get(RolePermission, (target_role.id, held_perm.id)) is not None
+
+    # Actor cannot assign a permission they do not hold
+    with pytest.raises(PermissionError, match="do not hold"):
+        await assign_permission(
+            session, target_role.id, unheld_perm.id, actor_user_id=actor_id
+        )
+    assert await session.get(RolePermission, (target_role.id, unheld_perm.id)) is None
+
+    # Even if target_role already has unheld_perm, actor without it cannot re-assign it
+    await assign_permission(session, target_role.id, unheld_perm.id)
+    with pytest.raises(PermissionError, match="do not hold"):
+        await assign_permission(
+            session, target_role.id, unheld_perm.id, actor_user_id=actor_id
+        )
+
+    # Actor cannot assign a permission from an inactive service without assign_any
+    service.is_active = False
+    await session.flush()
+    other_role = await create_role(session, "Other")
+    with pytest.raises(PermissionError, match="do not hold"):
+        await assign_permission(
+            session, other_role.id, held_perm.id, actor_user_id=actor_id
+        )
+    service.is_active = True
+    await session.flush()
+
+    # Actor with no role or inactive role cannot assign
+    with pytest.raises(PermissionError, match="do not hold"):
+        await assign_permission(
+            session, other_role.id, held_perm.id, actor_user_id=uuid4()
+        )
+
+    # Granting assign_any allows assigning permissions the actor does not hold
+    acm_service = Service(
+        identifier="access_control",
+        name="Access Control",
+        permission_config_path="not-used.py",
+    )
+    session.add(acm_service)
+    await session.flush()
+    assign_any_perm.service_id = acm_service.id
+    await session.flush()
+    await assign_permission(session, actor_role.id, assign_any_perm.id)
+
+    await assign_permission(
+        session, other_role.id, unheld_perm.id, actor_user_id=actor_id
+    )
+    assert await session.get(RolePermission, (other_role.id, unheld_perm.id)) is not None

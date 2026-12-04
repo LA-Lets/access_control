@@ -6,6 +6,8 @@ __pycache__/
 # C extensions
 *.so
 
+testsprite_tests/
+
 # Distribution / packaging
 .Python
 build/
@@ -218,3 +220,5 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+testsprite_tests/tmp/
+testsprite_tests/tmp/config.json
