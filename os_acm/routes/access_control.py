@@ -136,9 +136,26 @@ async def authorization_check_route(
     return AuthorizationCheckResponse(allowed=allowed)
 
 
-def _error_response(error: LookupError | ValueError) -> HTTPException:
-    code = status.HTTP_404_NOT_FOUND if isinstance(error, LookupError) else status.HTTP_400_BAD_REQUEST
+def _error_response(error: LookupError | ValueError | PermissionError) -> HTTPException:
+    if isinstance(error, PermissionError):
+        code = status.HTTP_403_FORBIDDEN
+    elif isinstance(error, LookupError):
+        code = status.HTTP_404_NOT_FOUND
+    else:
+        code = status.HTTP_400_BAD_REQUEST
     return HTTPException(status_code=code, detail=str(error))
+
+
+def _actor_user_id(current_user: object) -> UUID:
+    user_id = getattr(current_user, "user_id", None) or getattr(
+        current_user, "id", None
+    )
+    if not isinstance(user_id, UUID):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid authenticated user",
+        )
+    return user_id
 
 
 @router.post("/roles", response_model=RoleRead, status_code=status.HTTP_201_CREATED)
@@ -352,12 +369,18 @@ async def assign_user_role_route(
 ) -> UserRoleRead:
     if user_id != payload.user_id:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="User IDs do not match")
+    actor_user_id = _actor_user_id(_current_user)
     try:
         await require_active_auth_identity(user_id)
-        assignment = await assign_role(session, user_id, payload.role_id)
+        assignment = await assign_role(
+            session,
+            user_id,
+            payload.role_id,
+            actor_user_id=actor_user_id,
+        )
         await session.commit()
         return assignment
-    except LookupError as error:
+    except (LookupError, PermissionError) as error:
         await session.rollback()
         raise _error_response(error) from error
 
@@ -377,8 +400,13 @@ async def remove_user_role_route(
     session: AsyncSession = Depends(get_db),
     _current_user=Depends(require_permission(USER_ROLE_REMOVE_PERMISSION)),
 ) -> None:
-    await remove_role(session, user_id)
-    await session.commit()
+    actor_user_id = _actor_user_id(_current_user)
+    try:
+        await remove_role(session, user_id, actor_user_id=actor_user_id)
+        await session.commit()
+    except PermissionError as error:
+        await session.rollback()
+        raise _error_response(error) from error
 
 
 @router.get("/roles/{role_id}/users", response_model=list[UserRoleRead])
@@ -408,14 +436,7 @@ async def assign_permission_route(
         )
     ),
 ) -> None:
-    actor_user_id = getattr(current_user, "user_id", None) or getattr(
-        current_user, "id", None
-    )
-    if actor_user_id is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid authenticated user",
-        )
+    actor_user_id = _actor_user_id(current_user)
     try:
         await assign_permission(
             session,
@@ -424,13 +445,7 @@ async def assign_permission_route(
             actor_user_id=actor_user_id,
         )
         await session.commit()
-    except PermissionError as error:
-        await session.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=str(error),
-        ) from error
-    except (LookupError, ValueError) as error:
+    except (LookupError, ValueError, PermissionError) as error:
         await session.rollback()
         raise _error_response(error) from error
 
@@ -442,10 +457,16 @@ async def remove_permission_route(
     session: AsyncSession = Depends(get_db),
     current_user=Depends(require_permission(ROLE_PERMISSION_REMOVE_PERMISSION)),
 ) -> None:
+    actor_user_id = _actor_user_id(current_user)
     try:
-        await remove_permission(session, role_id, permission_id)
+        await remove_permission(
+            session,
+            role_id,
+            permission_id,
+            actor_user_id=actor_user_id,
+        )
         await session.commit()
-    except LookupError as error:
+    except (LookupError, PermissionError) as error:
         await session.rollback()
         raise _error_response(error) from error
 
@@ -469,16 +490,18 @@ async def update_role_route(
     session: AsyncSession = Depends(get_db),
     current_user=Depends(require_permission(ROLE_UPDATE_PERMISSION)),
 ) -> RoleRead:
+    actor_user_id = _actor_user_id(current_user)
     try:
         role = await update_role(
             session,
             role_id,
             name=_field_or_unset(payload, "name"),
             description=_field_or_unset(payload, "description"),
+            actor_user_id=actor_user_id,
         )
         await session.commit()
         return role
-    except (LookupError, ValueError) as error:
+    except (LookupError, ValueError, PermissionError) as error:
         await session.rollback()
         raise _error_response(error) from error
 
@@ -490,11 +513,18 @@ async def clone_role_route(
     session: AsyncSession = Depends(get_db),
     _current_user=Depends(require_permission(ROLE_CLONE_PERMISSION)),
 ) -> RoleRead:
+    actor_user_id = _actor_user_id(_current_user)
     try:
-        role = await clone_role(session, role_id, payload.name, payload.description)
+        role = await clone_role(
+            session,
+            role_id,
+            payload.name,
+            payload.description,
+            actor_user_id=actor_user_id,
+        )
         await session.commit()
         return role
-    except (LookupError, ValueError) as error:
+    except (LookupError, ValueError, PermissionError) as error:
         await session.rollback()
         raise _error_response(error) from error
 
@@ -505,10 +535,11 @@ async def delete_role_route(
     session: AsyncSession = Depends(get_db),
     current_user=Depends(require_permission(ROLE_DELETE_PERMISSION)),
 ) -> None:
+    actor_user_id = _actor_user_id(current_user)
     try:
-        await delete_role(session, role_id)
+        await delete_role(session, role_id, actor_user_id=actor_user_id)
         await session.commit()
-    except (LookupError, ValueError) as error:
+    except (LookupError, ValueError, PermissionError) as error:
         await session.rollback()
         raise _error_response(error) from error
 

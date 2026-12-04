@@ -93,6 +93,20 @@ credentials return `401`; an unconfigured endpoint returns `503`.
 
 ## Role routes
 
+Mutating role, role-permission, and user-role routes enforce hierarchy and
+self-modification safeguards (returning `403 Forbidden` on violation):
+
+- A caller cannot modify their own assigned role or their own `UserRole`
+  assignment.
+- Only an active user holding `ACM Administrator` can manage, clone, assign,
+  or replace `ACM Administrator` (or users holding `ACM Administrator`). No
+  caller can rename or delete `ACM Administrator`, and non-administrators cannot
+  rename a role to `ACM Administrator`.
+- Unless the caller holds `ACM Administrator` or
+  `access_control.role.permission.assign_any`, the caller's active permissions
+  must be a superset of every permission linked to the target/source role (and
+  any existing role being replaced or removed on a user).
+
 ### `POST /access-control/roles`
 
 Permission: `access_control.role.create`
@@ -489,21 +503,23 @@ from app.services import (
 ```
 
 - `create_role(session, name, description=None) -> Role`
-- `update_role(session, role_id, name=None, description=None) -> Role`
-- `clone_role(session, role_id, name, description=None) -> Role`
-- `delete_role(session, role_id) -> None` performs a soft delete and rejects
-  assigned roles.
+- `update_role(session, role_id, *, name=..., description=..., actor_user_id=None) -> Role`
+- `clone_role(session, role_id, name, description=None, *, actor_user_id=None) -> Role`
+- `delete_role(session, role_id, *, actor_user_id=None) -> None` performs a soft
+  delete and rejects assigned roles.
 - `list_roles(session, include_inactive=False) -> list[Role]`
 - `list_role_permissions(session, role_id) -> list[Permission]`
 - `assign_permission(session, role_id, permission_id, *, actor_user_id=None) -> None`
-  (when `actor_user_id` is supplied, raises `PermissionError` unless the actor
-  holds the target permission or `access_control.role.permission.assign_any`)
-- `remove_permission(session, role_id, permission_id) -> None`
-- `assign_role(session, user_id, role_id) -> UserRole` creates or replaces
-  the user's single assignment.
+- `remove_permission(session, role_id, permission_id, *, actor_user_id=None) -> None`
+- `assign_role(session, user_id, role_id, *, actor_user_id=None) -> UserRole`
+  creates or replaces the user's single assignment.
 - `get_user_role(session, user_id) -> UserRole | None`
 - `list_role_users(session, role_id) -> list[UserRole]`
-- `remove_role(session, user_id) -> None`
+- `remove_role(session, user_id, *, actor_user_id=None) -> None`
+
+When `actor_user_id` is supplied to mutating role/user-role functions, they
+enforce self-modification, `ACM Administrator` protection, and permission
+dominance checks, raising `PermissionError` if violated.
 
 Call `session.commit()` after successful service operations when using them
 outside the HTTP routes.

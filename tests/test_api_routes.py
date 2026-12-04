@@ -10,7 +10,13 @@ from fastapi.routing import APIRoute
 from os_acm.core.config import settings
 from os_acm.routes import access_control as routes
 from os_acm.routes.access_control import router
-from os_acm.schema import AuthorizationCheckRequest, ServiceCreate, UserRoleAssignment
+from os_acm.schema import (
+    AuthorizationCheckRequest,
+    RoleCreate,
+    RoleUpdate,
+    ServiceCreate,
+    UserRoleAssignment,
+)
 from os_acm.services.permissions import load_permission_config
 from os_acm.services.permission_sources import PermissionConfigSourceUnavailable
 
@@ -200,14 +206,15 @@ async def test_auth_authorization_check_requires_configured_service_token(monkey
 async def test_assign_user_role_checks_target_auth_identity_before_mutation(monkeypatch):
     user_id = uuid4()
     role_id = uuid4()
+    actor_id = uuid4()
     session = FakeSession()
     calls = []
 
     async def verify_target(target_id):
         calls.append(("verify", target_id))
 
-    async def assign(session_arg, target_id, assigned_role_id):
-        calls.append(("assign", target_id, assigned_role_id))
+    async def assign(session_arg, target_id, assigned_role_id, *, actor_user_id=None):
+        calls.append(("assign", target_id, assigned_role_id, actor_user_id))
         return SimpleNamespace(user_id=target_id, role_id=assigned_role_id)
 
     monkeypatch.setattr(routes, "require_active_auth_identity", verify_target)
@@ -217,11 +224,11 @@ async def test_assign_user_role_checks_target_auth_identity_before_mutation(monk
         user_id,
         UserRoleAssignment(user_id=user_id, role_id=role_id),
         session=session,
-        _current_user=object(),
+        _current_user=SimpleNamespace(user_id=actor_id),
     )
 
     assert result.user_id == user_id
-    assert calls == [("verify", user_id), ("assign", user_id, role_id)]
+    assert calls == [("verify", user_id), ("assign", user_id, role_id, actor_id)]
     assert session.committed is True
 
 
@@ -229,7 +236,7 @@ async def test_assign_user_role_checks_target_auth_identity_before_mutation(monk
 async def test_remove_permission_route_maps_missing_assignment_to_404(monkeypatch):
     session = FakeSession()
 
-    async def remove(*_args):
+    async def remove(*_args, **_kwargs):
         raise LookupError("Role permission assignment not found")
 
     monkeypatch.setattr(routes, "remove_permission", remove)
@@ -239,7 +246,7 @@ async def test_remove_permission_route_maps_missing_assignment_to_404(monkeypatc
             uuid4(),
             uuid4(),
             session=session,
-            current_user=object(),
+            current_user=SimpleNamespace(user_id=uuid4()),
         )
 
     assert not_found.value.status_code == 404
@@ -312,3 +319,98 @@ async def test_assign_permission_route_rejects_user_without_uuid():
         )
 
     assert unauthenticated.value.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_role_and_user_role_routes_forward_actor_and_map_permission_error_to_403(
+    monkeypatch,
+):
+    actor_id = uuid4()
+    role_id = uuid4()
+    permission_id = uuid4()
+    target_user_id = uuid4()
+    actor = SimpleNamespace(user_id=actor_id)
+
+    async def verify_target(_target_id):
+        return target_user_id
+
+    monkeypatch.setattr(routes, "require_active_auth_identity", verify_target)
+
+    # Success forwarding checks
+    recorded = []
+
+    async def ok_remove_perm(session, r_id, p_id, *, actor_user_id=None):
+        recorded.append(("remove_perm", r_id, p_id, actor_user_id))
+
+    async def ok_update(session, r_id, *, name=None, description=None, actor_user_id=None):
+        recorded.append(("update_role", r_id, actor_user_id))
+        return SimpleNamespace(id=r_id, name="Updated")
+
+    async def ok_clone(session, r_id, name, description=None, *, actor_user_id=None):
+        recorded.append(("clone_role", r_id, actor_user_id))
+        return SimpleNamespace(id=uuid4(), name=name)
+
+    async def ok_delete(session, r_id, *, actor_user_id=None):
+        recorded.append(("delete_role", r_id, actor_user_id))
+
+    async def ok_remove_role(session, u_id, *, actor_user_id=None):
+        recorded.append(("remove_role", u_id, actor_user_id))
+
+    monkeypatch.setattr(routes, "remove_permission", ok_remove_perm)
+    monkeypatch.setattr(routes, "update_role", ok_update)
+    monkeypatch.setattr(routes, "clone_role", ok_clone)
+    monkeypatch.setattr(routes, "delete_role", ok_delete)
+    monkeypatch.setattr(routes, "remove_role", ok_remove_role)
+
+    await routes.remove_permission_route(
+        role_id, permission_id, session=FakeSession(), current_user=actor
+    )
+    await routes.update_role_route(
+        role_id, RoleUpdate(description="x"), session=FakeSession(), current_user=actor
+    )
+    await routes.clone_role_route(
+        role_id, RoleCreate(name="Copy"), session=FakeSession(), _current_user=actor
+    )
+    await routes.delete_role_route(role_id, session=FakeSession(), current_user=actor)
+    await routes.remove_user_role_route(
+        target_user_id, session=FakeSession(), _current_user=actor
+    )
+
+    assert recorded == [
+        ("remove_perm", role_id, permission_id, actor_id),
+        ("update_role", role_id, actor_id),
+        ("clone_role", role_id, actor_id),
+        ("delete_role", role_id, actor_id),
+        ("remove_role", target_user_id, actor_id),
+    ]
+
+    # PermissionError -> 403 + rollback checks
+    async def deny(*_args, **_kwargs):
+        raise PermissionError("Forbidden by hierarchy")
+
+    monkeypatch.setattr(routes, "remove_permission", deny)
+    monkeypatch.setattr(routes, "update_role", deny)
+    monkeypatch.setattr(routes, "clone_role", deny)
+    monkeypatch.setattr(routes, "delete_role", deny)
+    monkeypatch.setattr(routes, "assign_role", deny)
+    monkeypatch.setattr(routes, "remove_role", deny)
+
+    calls = [
+        lambda s: routes.remove_permission_route(role_id, permission_id, session=s, current_user=actor),
+        lambda s: routes.update_role_route(role_id, RoleUpdate(description="x"), session=s, current_user=actor),
+        lambda s: routes.clone_role_route(role_id, RoleCreate(name="Copy"), session=s, _current_user=actor),
+        lambda s: routes.delete_role_route(role_id, session=s, current_user=actor),
+        lambda s: routes.assign_user_role_route(
+            target_user_id,
+            UserRoleAssignment(user_id=target_user_id, role_id=role_id),
+            session=s,
+            _current_user=actor,
+        ),
+        lambda s: routes.remove_user_role_route(target_user_id, session=s, _current_user=actor),
+    ]
+    for invoke in calls:
+        session = FakeSession()
+        with pytest.raises(HTTPException) as forbidden:
+            await invoke(session)
+        assert forbidden.value.status_code == 403
+        assert session.rolled_back is True

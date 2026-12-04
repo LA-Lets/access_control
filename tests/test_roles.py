@@ -249,7 +249,10 @@ async def test_user_role_assignment_rejects_missing_and_inactive_roles(session):
         await assign_role(session, user_id, role.id)
 
 
-from os_acm.services.roles import ROLE_PERMISSION_ASSIGN_ANY_PERMISSION
+from os_acm.services.roles import (
+    ADMIN_ROLE_NAME,
+    ROLE_PERMISSION_ASSIGN_ANY_PERMISSION,
+)
 
 
 @pytest.mark.asyncio
@@ -263,24 +266,37 @@ async def test_inactive_assigned_role_is_not_returned(session):
     assert await get_user_role(session, user_id) is None
 
 
-@pytest.mark.asyncio
-async def test_assign_permission_with_actor_requires_holding_permission_or_assign_any(session):
-    service = Service(
+async def _setup_hierarchy_fixture(session):
+    orders_service = Service(
         identifier="orders",
         name="Orders",
         permission_config_path="not-used.py",
     )
-    session.add(service)
+    acm_service = Service(
+        identifier="access_control",
+        name="Access Control",
+        permission_config_path="not-used.py",
+    )
+    session.add_all([orders_service, acm_service])
     await session.flush()
 
-    held_perm = Permission(name="orders.read", service_id=service.id)
-    unheld_perm = Permission(name="orders.delete", service_id=service.id)
+    held_perm = Permission(name="orders.read", service_id=orders_service.id)
+    unheld_perm = Permission(name="orders.delete", service_id=orders_service.id)
     assign_any_perm = Permission(
         name=ROLE_PERMISSION_ASSIGN_ANY_PERMISSION,
-        service_id=service.id,
+        service_id=acm_service.id,
     )
     session.add_all([held_perm, unheld_perm, assign_any_perm])
     await session.flush()
+
+    return orders_service, acm_service, held_perm, unheld_perm, assign_any_perm
+
+
+@pytest.mark.asyncio
+async def test_assign_permission_with_actor_requires_holding_permission_or_assign_any(session):
+    orders_service, _, held_perm, unheld_perm, assign_any_perm = (
+        await _setup_hierarchy_fixture(session)
+    )
 
     actor_role = await create_role(session, "Delegator")
     target_role = await create_role(session, "Target")
@@ -289,11 +305,17 @@ async def test_assign_permission_with_actor_requires_holding_permission_or_assig
     actor_id = uuid4()
     await assign_role(session, actor_id, actor_role.id)
 
-    # Actor can assign a permission they already hold
+    # Actor can assign a permission they already hold to a role they dominate
     await assign_permission(
         session, target_role.id, held_perm.id, actor_user_id=actor_id
     )
     assert await session.get(RolePermission, (target_role.id, held_perm.id)) is not None
+
+    # Actor cannot modify their own assigned role
+    with pytest.raises(PermissionError, match="own assigned role"):
+        await assign_permission(
+            session, actor_role.id, held_perm.id, actor_user_id=actor_id
+        )
 
     # Actor cannot assign a permission they do not hold
     with pytest.raises(PermissionError, match="do not hold"):
@@ -302,43 +324,237 @@ async def test_assign_permission_with_actor_requires_holding_permission_or_assig
         )
     assert await session.get(RolePermission, (target_role.id, unheld_perm.id)) is None
 
-    # Even if target_role already has unheld_perm, actor without it cannot re-assign it
+    # If target_role holds unheld_perm, actor cannot even add held_perm to target_role
     await assign_permission(session, target_role.id, unheld_perm.id)
-    with pytest.raises(PermissionError, match="do not hold"):
+    other_held = Permission(name="orders.list", service_id=orders_service.id)
+    session.add(other_held)
+    await session.flush()
+    await assign_permission(session, actor_role.id, other_held.id)
+    with pytest.raises(PermissionError, match="containing permissions you do not hold"):
         await assign_permission(
-            session, target_role.id, unheld_perm.id, actor_user_id=actor_id
+            session, target_role.id, other_held.id, actor_user_id=actor_id
         )
 
     # Actor cannot assign a permission from an inactive service without assign_any
-    service.is_active = False
+    orders_service.is_active = False
     await session.flush()
     other_role = await create_role(session, "Other")
     with pytest.raises(PermissionError, match="do not hold"):
         await assign_permission(
             session, other_role.id, held_perm.id, actor_user_id=actor_id
         )
-    service.is_active = True
+    orders_service.is_active = True
     await session.flush()
 
-    # Actor with no role or inactive role cannot assign
-    with pytest.raises(PermissionError, match="do not hold"):
+    # Actor with no active role cannot assign
+    with pytest.raises(PermissionError, match="no active role"):
         await assign_permission(
             session, other_role.id, held_perm.id, actor_user_id=uuid4()
         )
 
-    # Granting assign_any allows assigning permissions the actor does not hold
-    acm_service = Service(
-        identifier="access_control",
-        name="Access Control",
-        permission_config_path="not-used.py",
-    )
-    session.add(acm_service)
-    await session.flush()
-    assign_any_perm.service_id = acm_service.id
-    await session.flush()
+    # Granting assign_any allows assigning permissions on non-admin roles
     await assign_permission(session, actor_role.id, assign_any_perm.id)
-
     await assign_permission(
         session, other_role.id, unheld_perm.id, actor_user_id=actor_id
+    )
+    assert await session.get(RolePermission, (other_role.id, unheld_perm.id)) is not None
+
+    # Even with assign_any on a non-admin role, actor cannot touch ACM Administrator
+    admin_role = await create_role(session, ADMIN_ROLE_NAME)
+    with pytest.raises(PermissionError, match="Only ACM Administrator"):
+        await assign_permission(
+            session, admin_role.id, held_perm.id, actor_user_id=actor_id
+        )
+
+
+@pytest.mark.asyncio
+async def test_non_admin_cannot_modify_or_escalate_admin_or_higher_roles(session):
+    orders_service, _, held_perm, unheld_perm, assign_any_perm = (
+        await _setup_hierarchy_fixture(session)
+    )
+
+    admin_role = await create_role(session, ADMIN_ROLE_NAME)
+    await assign_permission(session, admin_role.id, held_perm.id)
+    await assign_permission(session, admin_role.id, unheld_perm.id)
+
+    higher_role = await create_role(session, "Higher")
+    await assign_permission(session, higher_role.id, held_perm.id)
+    await assign_permission(session, higher_role.id, unheld_perm.id)
+
+    dormant_role = await create_role(session, "Dormant")
+    inactive_perm = Permission(
+        name="orders.purge",
+        service_id=orders_service.id,
+        is_active=False,
+    )
+    session.add(inactive_perm)
+    await session.flush()
+    session.add(RolePermission(role_id=dormant_role.id, permission_id=inactive_perm.id))
+    await session.flush()
+
+    manager_role = await create_role(session, "Manager")
+    await assign_permission(session, manager_role.id, held_perm.id)
+
+    subordinate_role = await create_role(session, "Subordinate")
+    await assign_permission(session, subordinate_role.id, held_perm.id)
+
+    manager_id = uuid4()
+    admin_user_id = uuid4()
+    higher_user_id = uuid4()
+    subordinate_user_id = uuid4()
+    await assign_role(session, manager_id, manager_role.id)
+    await assign_role(session, admin_user_id, admin_role.id)
+    await assign_role(session, higher_user_id, higher_role.id)
+    await assign_role(session, subordinate_user_id, subordinate_role.id)
+
+    # Self-modification blocked across role and user-role operations
+    with pytest.raises(PermissionError, match="own assigned role"):
+        await remove_permission(
+            session, manager_role.id, held_perm.id, actor_user_id=manager_id
+        )
+    with pytest.raises(PermissionError, match="own assigned role"):
+        await update_role(
+            session, manager_role.id, description="hacked", actor_user_id=manager_id
+        )
+    with pytest.raises(PermissionError, match="own assigned role"):
+        await delete_role(session, manager_role.id, actor_user_id=manager_id)
+    with pytest.raises(PermissionError, match="own role assignment"):
+        await assign_role(
+            session, manager_id, subordinate_role.id, actor_user_id=manager_id
+        )
+    with pytest.raises(PermissionError, match="own role assignment"):
+        await remove_role(session, manager_id, actor_user_id=manager_id)
+
+    # Higher-privileged role (including dormant/inactive permissions) cannot be managed
+    with pytest.raises(PermissionError, match="permissions you do not hold"):
+        await remove_permission(
+            session, higher_role.id, held_perm.id, actor_user_id=manager_id
+        )
+    with pytest.raises(PermissionError, match="permissions you do not hold"):
+        await update_role(
+            session, higher_role.id, description="changed", actor_user_id=manager_id
+        )
+    with pytest.raises(PermissionError, match="permissions you do not hold"):
+        await clone_role(
+            session, higher_role.id, "Higher Copy", actor_user_id=manager_id
+        )
+    with pytest.raises(PermissionError, match="permissions you do not hold"):
+        await clone_role(
+            session, dormant_role.id, "Dormant Copy", actor_user_id=manager_id
+        )
+    with pytest.raises(PermissionError, match="permissions you do not hold"):
+        await delete_role(session, higher_role.id, actor_user_id=manager_id)
+    with pytest.raises(PermissionError, match="permissions you do not hold"):
+        await assign_role(
+            session, subordinate_user_id, higher_role.id, actor_user_id=manager_id
+        )
+    with pytest.raises(PermissionError, match="permissions you do not hold"):
+        await assign_role(
+            session, higher_user_id, subordinate_role.id, actor_user_id=manager_id
+        )
+    with pytest.raises(PermissionError, match="permissions you do not hold"):
+        await remove_role(session, higher_user_id, actor_user_id=manager_id)
+
+    # Non-admin cannot rename a role to ACM Administrator
+    with pytest.raises(PermissionError, match="rename a role to ACM Administrator"):
+        await update_role(
+            session, subordinate_role.id, name=ADMIN_ROLE_NAME, actor_user_id=manager_id
+        )
+
+    # Even with assign_any on a non-admin role, ACM Administrator and its users are protected
+    await assign_permission(session, manager_role.id, assign_any_perm.id)
+    with pytest.raises(PermissionError, match="Only ACM Administrator"):
+        await remove_permission(
+            session, admin_role.id, held_perm.id, actor_user_id=manager_id
+        )
+    with pytest.raises(PermissionError, match="Only ACM Administrator"):
+        await update_role(
+            session, admin_role.id, description="tampered", actor_user_id=manager_id
+        )
+    with pytest.raises(PermissionError, match="Only ACM Administrator"):
+        await clone_role(
+            session, admin_role.id, "Admin Copy", actor_user_id=manager_id
+        )
+    with pytest.raises(PermissionError, match="Only ACM Administrator"):
+        await delete_role(session, admin_role.id, actor_user_id=manager_id)
+    with pytest.raises(PermissionError, match="Only ACM Administrator"):
+        await assign_role(
+            session, subordinate_user_id, admin_role.id, actor_user_id=manager_id
+        )
+    with pytest.raises(PermissionError, match="Only ACM Administrator"):
+        await assign_role(
+            session, admin_user_id, subordinate_role.id, actor_user_id=manager_id
+        )
+    with pytest.raises(PermissionError, match="Only ACM Administrator"):
+        await remove_role(session, admin_user_id, actor_user_id=manager_id)
+
+    # Manager with assign_any CAN manage non-admin higher roles
+    await assign_role(session, subordinate_user_id, higher_role.id, actor_user_id=manager_id)
+    assert (await get_user_role(session, subordinate_user_id)).role_id == higher_role.id
+
+    # Manager without assign_any can manage a subordinate role within their permission subset
+    await remove_permission(session, manager_role.id, assign_any_perm.id)
+    await remove_permission(
+        session, subordinate_role.id, held_perm.id, actor_user_id=manager_id
+    )
+    await update_role(
+        session, subordinate_role.id, description="Updated", actor_user_id=manager_id
+    )
+    cloned = await clone_role(
+        session, subordinate_role.id, "Subordinate Copy", actor_user_id=manager_id
+    )
+    await delete_role(session, cloned.id, actor_user_id=manager_id)
+
+
+@pytest.mark.asyncio
+async def test_second_admin_can_manage_admin_role_except_rename_delete_and_self(session):
+    _, _, held_perm, unheld_perm, _ = await _setup_hierarchy_fixture(session)
+
+    admin_role = await create_role(session, ADMIN_ROLE_NAME)
+    await assign_permission(session, admin_role.id, held_perm.id)
+    other_role = await create_role(session, "Operator")
+
+    first_admin_id = uuid4()
+    second_admin_id = uuid4()
+    target_user_id = uuid4()
+    await assign_role(session, first_admin_id, admin_role.id)
+    await assign_role(session, second_admin_id, admin_role.id)
+
+    # Admin still cannot modify their own assigned role or their own user-role assignment
+    with pytest.raises(PermissionError, match="own assigned role"):
+        await assign_permission(
+            session, admin_role.id, unheld_perm.id, actor_user_id=first_admin_id
+        )
+    with pytest.raises(PermissionError, match="own role assignment"):
+        await remove_role(session, first_admin_id, actor_user_id=first_admin_id)
+
+    # Admin cannot delete or modify their own ACM Administrator role
+    with pytest.raises(PermissionError, match="own assigned role"):
+        await delete_role(session, admin_role.id, actor_user_id=first_admin_id)
+    with pytest.raises(PermissionError, match="own assigned role"):
+        await update_role(
+            session, admin_role.id, name="Renamed", actor_user_id=first_admin_id
+        )
+
+    # Admin CAN clone ACM Administrator and assign/remove another user's ACM Administrator role
+    cloned_admin = await clone_role(
+        session, admin_role.id, "Delegated Admin", actor_user_id=first_admin_id
+    )
+    assert await session.get(RolePermission, (cloned_admin.id, held_perm.id)) is not None
+
+    await assign_role(session, target_user_id, admin_role.id, actor_user_id=first_admin_id)
+    assert (await get_user_role(session, target_user_id)).role_id == admin_role.id
+    await assign_role(session, second_admin_id, other_role.id, actor_user_id=first_admin_id)
+    assert (await get_user_role(session, second_admin_id)).role_id == other_role.id
+    await remove_role(session, target_user_id, actor_user_id=first_admin_id)
+    assert await get_user_role(session, target_user_id) is None
+
+    # Once first_admin is no longer assigned to admin_role? Wait: an external non-admin
+    # can't touch admin_role, only another admin can. If a separate admin role exists?
+    # No, only ADMIN_ROLE_NAME is admin, so two admins share admin_role and cannot
+    # mutate admin_role over HTTP (separation of duties), while another admin can
+    # mutate other roles (e.g. other_role) and reassign admin users.
+    await assign_permission(
+        session, other_role.id, unheld_perm.id, actor_user_id=first_admin_id
     )
     assert await session.get(RolePermission, (other_role.id, unheld_perm.id)) is not None
