@@ -507,7 +507,9 @@ async def test_non_admin_cannot_modify_or_escalate_admin_or_higher_roles(session
 
 
 @pytest.mark.asyncio
-async def test_second_admin_can_manage_admin_role_except_rename_delete_and_self(session):
+async def test_admin_can_manage_admin_role_permissions_except_rename_delete_and_self_user_role(
+    session,
+):
     _, _, held_perm, unheld_perm, _ = await _setup_hierarchy_fixture(session)
 
     admin_role = await create_role(session, ADMIN_ROLE_NAME)
@@ -520,23 +522,34 @@ async def test_second_admin_can_manage_admin_role_except_rename_delete_and_self(
     await assign_role(session, first_admin_id, admin_role.id)
     await assign_role(session, second_admin_id, admin_role.id)
 
-    # Admin still cannot modify their own assigned role or their own user-role assignment
-    with pytest.raises(PermissionError, match="own assigned role"):
-        await assign_permission(
-            session, admin_role.id, unheld_perm.id, actor_user_id=first_admin_id
-        )
+    # Admin CAN assign/remove permissions and update description on ACM Administrator
+    await assign_permission(
+        session, admin_role.id, unheld_perm.id, actor_user_id=first_admin_id
+    )
+    assert await session.get(RolePermission, (admin_role.id, unheld_perm.id)) is not None
+    await remove_permission(
+        session, admin_role.id, unheld_perm.id, actor_user_id=first_admin_id
+    )
+    assert await session.get(RolePermission, (admin_role.id, unheld_perm.id)) is None
+    updated = await update_role(
+        session,
+        admin_role.id,
+        description="Primary admin role",
+        actor_user_id=first_admin_id,
+    )
+    assert updated.description == "Primary admin role"
+
+    # Admin still cannot modify their own user-role assignment, rename, or delete ACM Administrator
     with pytest.raises(PermissionError, match="own role assignment"):
         await remove_role(session, first_admin_id, actor_user_id=first_admin_id)
-
-    # Admin cannot delete or modify their own ACM Administrator role
-    with pytest.raises(PermissionError, match="own assigned role"):
+    with pytest.raises(PermissionError, match="Cannot delete the ACM Administrator role"):
         await delete_role(session, admin_role.id, actor_user_id=first_admin_id)
-    with pytest.raises(PermissionError, match="own assigned role"):
+    with pytest.raises(PermissionError, match="Cannot rename the ACM Administrator role"):
         await update_role(
             session, admin_role.id, name="Renamed", actor_user_id=first_admin_id
         )
 
-    # Admin CAN clone ACM Administrator and assign/remove another user's ACM Administrator role
+    # Admin CAN clone ACM Administrator, manage other roles, and assign/remove other users
     cloned_admin = await clone_role(
         session, admin_role.id, "Delegated Admin", actor_user_id=first_admin_id
     )
@@ -549,11 +562,6 @@ async def test_second_admin_can_manage_admin_role_except_rename_delete_and_self(
     await remove_role(session, target_user_id, actor_user_id=first_admin_id)
     assert await get_user_role(session, target_user_id) is None
 
-    # Once first_admin is no longer assigned to admin_role? Wait: an external non-admin
-    # can't touch admin_role, only another admin can. If a separate admin role exists?
-    # No, only ADMIN_ROLE_NAME is admin, so two admins share admin_role and cannot
-    # mutate admin_role over HTTP (separation of duties), while another admin can
-    # mutate other roles (e.g. other_role) and reassign admin users.
     await assign_permission(
         session, other_role.id, unheld_perm.id, actor_user_id=first_admin_id
     )

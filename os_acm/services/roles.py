@@ -54,14 +54,14 @@ async def _ensure_can_manage_role(
     actor_role, actor_permissions, actor_is_admin, actor_has_assign_any = (
         await _get_actor_context(session, actor_user_id)
     )
-    if not allow_self_role and actor_role is not None and actor_role.id == target_role.id:
-        raise PermissionError("Cannot modify your own assigned role")
     if _is_admin_role(target_role):
         if not actor_is_admin:
             raise PermissionError(
                 "Only ACM Administrator can manage the ACM Administrator role"
             )
         return
+    if not allow_self_role and actor_role is not None and actor_role.id == target_role.id:
+        raise PermissionError("Cannot modify your own assigned role")
     if actor_is_admin or actor_has_assign_any:
         return
     if actor_role is None:

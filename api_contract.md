@@ -96,12 +96,13 @@ credentials return `401`; an unconfigured endpoint returns `503`.
 Mutating role, role-permission, and user-role routes enforce hierarchy and
 self-modification safeguards (returning `403 Forbidden` on violation):
 
-- A caller cannot modify their own assigned role or their own `UserRole`
-  assignment.
+- A caller cannot modify their own `UserRole` assignment, and non-administrators
+  cannot modify their own assigned role.
 - Only an active user holding `ACM Administrator` can manage, clone, assign,
-  or replace `ACM Administrator` (or users holding `ACM Administrator`). No
-  caller can rename or delete `ACM Administrator`, and non-administrators cannot
-  rename a role to `ACM Administrator`.
+  or replace `ACM Administrator` (including changing `ACM Administrator`
+  permissions and description) or users holding `ACM Administrator`. No caller
+  can rename or delete `ACM Administrator`, and non-administrators cannot rename
+  a role to `ACM Administrator`.
 - Unless the caller holds `ACM Administrator` or
   `access_control.role.permission.assign_any`, the caller's active permissions
   must be a superset of every permission linked to the target/source role (and
