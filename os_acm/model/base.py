@@ -1,5 +1,4 @@
-from datetime import datetime
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 from sqlalchemy import Column, DateTime, MetaData, func
 from sqlalchemy.orm import DeclarativeBase

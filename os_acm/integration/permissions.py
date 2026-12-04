@@ -29,10 +29,6 @@ def add_permission(name: str, description: str | None = None) -> None:
     _declared_permissions.append((name, description))
 
 
-def declared_permissions() -> tuple[tuple[str, str | None], ...]:
-    return tuple(_declared_permissions)
-
-
 def require_permission(
     permissions: str | Sequence[str],
     *,
