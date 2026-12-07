@@ -5,15 +5,17 @@ from pathlib import Path
 
 from os_acm.core.config import settings
 
-_AUTH_BLOB_URL = re.compile(
-    r"\Ahttps://github\.com/LA-Lets/auth/blob/"
-    r"(?P<ref>main|[0-9a-fA-F]{40})/"
-    r"os_auth/integration/acm_permissions\.py\Z"
+_GITHUB_BLOB_URL = re.compile(
+    r"\Ahttps://github\.com/"
+    r"(?P<owner>[A-Za-z0-9_.-]+)/(?P<repo>[A-Za-z0-9_.-]+)/blob/"
+    r"(?P<ref>[A-Za-z0-9_.-]+)/"
+    r"(?P<file_path>(?!.*(?:^|/)\.\.(?:/|$)).+\.py)\Z"
 )
-_AUTH_RAW_URL = re.compile(
-    r"\Ahttps://raw\.githubusercontent\.com/LA-Lets/auth/"
+_GITHUB_RAW_URL = re.compile(
+    r"\Ahttps://raw\.githubusercontent\.com/"
+    r"(?P<owner>[A-Za-z0-9_.-]+)/(?P<repo>[A-Za-z0-9_.-]+)/"
     r"(?P<sha>[0-9a-fA-F]{40})/"
-    r"os_auth/integration/acm_permissions\.py\Z"
+    r"(?P<file_path>(?!.*(?:^|/)\.\.(?:/|$)).+\.py)\Z"
 )
 _COMMIT_SHA = re.compile(r"\A[0-9a-fA-F]{40}\Z")
 _MAX_CONFIG_BYTES = 64 * 1024
@@ -29,23 +31,33 @@ def resolve_permission_config_path(path: str) -> str:
     if not source:
         raise ValueError("Permission configuration path cannot be empty.")
 
-    blob_match = _AUTH_BLOB_URL.fullmatch(source)
+    blob_match = _GITHUB_BLOB_URL.fullmatch(source)
     if blob_match is not None:
+        owner = blob_match.group("owner")
+        repo = blob_match.group("repo")
         ref = blob_match.group("ref")
-        sha = _resolve_commit_sha() if ref.lower() == "main" else ref.lower()
-        pinned_url = _raw_url(sha)
+        file_path = blob_match.group("file_path")
+        sha = (
+            ref.lower()
+            if _COMMIT_SHA.fullmatch(ref) is not None
+            else _resolve_commit_sha(owner, repo, ref)
+        )
+        pinned_url = _raw_url(owner, repo, sha, file_path)
         _read_pinned_github_config(pinned_url)
         return pinned_url
 
-    raw_match = _AUTH_RAW_URL.fullmatch(source)
+    raw_match = _GITHUB_RAW_URL.fullmatch(source)
     if raw_match is not None:
+        owner = raw_match.group("owner")
+        repo = raw_match.group("repo")
         sha = raw_match.group("sha").lower()
-        pinned_url = _raw_url(sha)
+        file_path = raw_match.group("file_path")
+        pinned_url = _raw_url(owner, repo, sha, file_path)
         _read_pinned_github_config(pinned_url)
         return pinned_url
 
     if source.startswith(("https://", "http://")) or "://" in source:
-        raise ValueError("Remote permission sources must be the Auth GitHub permission file.")
+        raise ValueError("Remote permission sources must be a GitHub Python file URL.")
 
     candidate = Path(source).expanduser().resolve()
     root = Path(settings.permission_config_root).expanduser().resolve()
@@ -57,7 +69,7 @@ def resolve_permission_config_path(path: str) -> str:
 
 
 def read_permission_config_source(path: str) -> str:
-    raw_match = _AUTH_RAW_URL.fullmatch(path)
+    raw_match = _GITHUB_RAW_URL.fullmatch(path)
     if raw_match is not None:
         content = _read_pinned_github_config(path)
         try:
@@ -67,10 +79,10 @@ def read_permission_config_source(path: str) -> str:
     return Path(path).read_text(encoding="utf-8")
 
 
-def _resolve_commit_sha() -> str:
+def _resolve_commit_sha(owner: str, repo: str, ref: str) -> str:
     response = _request_github(
         "api.github.com",
-        "/repos/LA-Lets/auth/git/ref/heads/main",
+        f"/repos/{owner}/{repo}/git/ref/heads/{ref}",
         {
             "Accept": "application/vnd.github+json",
             "User-Agent": "os-acm",
@@ -90,21 +102,21 @@ def _resolve_commit_sha() -> str:
     return sha.lower()
 
 
-def _raw_url(sha: str) -> str:
-    return (
-        "https://raw.githubusercontent.com/LA-Lets/auth/"
-        f"{sha}/os_auth/integration/acm_permissions.py"
-    )
+def _raw_url(owner: str, repo: str, sha: str, file_path: str) -> str:
+    return f"https://raw.githubusercontent.com/{owner}/{repo}/{sha}/{file_path}"
 
 
 def _read_pinned_github_config(url: str) -> bytes:
-    match = _AUTH_RAW_URL.fullmatch(url)
+    match = _GITHUB_RAW_URL.fullmatch(url)
     if match is None:
-        raise ValueError("Remote permission source must use a pinned Auth commit.")
+        raise ValueError("Remote permission source must use a pinned GitHub commit.")
+    owner = match.group("owner")
+    repo = match.group("repo")
     sha = match.group("sha").lower()
+    file_path = match.group("file_path")
     return _request_github(
         "raw.githubusercontent.com",
-        f"/LA-Lets/auth/{sha}/os_auth/integration/acm_permissions.py",
+        f"/{owner}/{repo}/{sha}/{file_path}",
         {"User-Agent": "os-acm"},
     )
 
@@ -115,7 +127,7 @@ def _request_github(host: str, path: str, headers: dict[str, str]) -> bytes:
         connection.request("GET", path, headers=headers)
         response = connection.getresponse()
         if response.status == 404:
-            raise ValueError("The Auth permission file or GitHub ref was not found.")
+            raise ValueError("The permission file or GitHub ref was not found.")
         if response.status != 200:
             raise PermissionConfigSourceUnavailable(f"GitHub returned HTTP {response.status}.")
         content = response.read(_MAX_CONFIG_BYTES + 1)
@@ -124,7 +136,7 @@ def _request_github(host: str, path: str, headers: dict[str, str]) -> bytes:
         return content
     except (OSError, http.client.HTTPException) as error:
         raise PermissionConfigSourceUnavailable(
-            "Could not retrieve the Auth permission configuration from GitHub."
+            "Could not retrieve the permission configuration from GitHub."
         ) from error
     finally:
         connection.close()

@@ -186,7 +186,8 @@ def test_github_pinned_permission_config_is_parsed_on_sync_source(monkeypatch):
 @pytest.mark.parametrize(
     "source",
     [
-        "https://github.com/other/repo/blob/main/permissions.py",
+        "https://example.com/other/repo/blob/main/permissions.py",
+        "https://github.com/slime306-sky/oms/blob/main/README.md",
         "https://raw.githubusercontent.com/LA-Lets/auth/main/"
         "os_auth/integration/acm_permissions.py",
         "http://github.com/LA-Lets/auth/blob/main/"
@@ -196,3 +197,31 @@ def test_github_pinned_permission_config_is_parsed_on_sync_source(monkeypatch):
 def test_permission_sources_reject_untrusted_or_unpinned_urls(source):
     with pytest.raises(ValueError):
         permission_sources.resolve_permission_config_path(source)
+
+
+def test_permission_sources_accept_any_github_python_file(monkeypatch):
+    import json
+
+    commit_sha = "b" * 40
+    requests = []
+
+    def fake_request(host, path, headers):
+        requests.append((host, path))
+        if host == "api.github.com":
+            return json.dumps({"object": {"sha": commit_sha}}).encode("utf-8")
+        return b'from os_acm.integration import add_permission\nadd_permission("oms.employee.list", "List")\n'
+
+    monkeypatch.setattr(permission_sources, "_request_github", fake_request)
+
+    resolved = permission_sources.resolve_permission_config_path(
+        "https://github.com/slime306-sky/oms/blob/main/os_oms/integration/acm_permissions.py"
+    )
+    assert resolved == (
+        f"https://raw.githubusercontent.com/slime306-sky/oms/{commit_sha}/"
+        "os_oms/integration/acm_permissions.py"
+    )
+    assert requests[0] == ("api.github.com", "/repos/slime306-sky/oms/git/ref/heads/main")
+    assert requests[1] == (
+        "raw.githubusercontent.com",
+        f"/slime306-sky/oms/{commit_sha}/os_oms/integration/acm_permissions.py",
+    )
