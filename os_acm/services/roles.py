@@ -8,6 +8,8 @@ from os_acm.model import Permission, Role, RolePermission, UserRole
 from os_acm.services.access import get_role_permissions
 
 ADMIN_ROLE_NAME = "ACM Administrator"
+ADMIN_ROLE_LEVEL = 100
+MAX_ROLE_LEVEL = 20
 ROLE_PERMISSION_ASSIGN_ANY_PERMISSION = "access_control.role.permission.assign_any"
 _UNSET = object()
 
@@ -120,7 +122,13 @@ async def create_role(
     duplicate = await session.scalar(select(Role).where(Role.name.ilike(normalized)))
     if duplicate is not None:
         raise ValueError("Role name already exists")
-    role = Role(name=normalized, description=description, level=level)
+    if normalized.lower() == ADMIN_ROLE_NAME.lower():
+        resolved_level = ADMIN_ROLE_LEVEL
+    else:
+        if level < 0 or level > MAX_ROLE_LEVEL:
+            raise ValueError(f"Role level must be between 0 and {MAX_ROLE_LEVEL}")
+        resolved_level = level
+    role = Role(name=normalized, description=description, level=resolved_level)
     session.add(role)
     await session.flush()
     return role
@@ -160,6 +168,14 @@ async def update_role(
     if description is not _UNSET:
         role.description = description
     if level is not _UNSET and level is not None:
+        if _is_admin_role(role):
+            if level != ADMIN_ROLE_LEVEL:
+                raise PermissionError(
+                    f"{ADMIN_ROLE_NAME} level is fixed at {ADMIN_ROLE_LEVEL}"
+                )
+        else:
+            if level < 0 or level > MAX_ROLE_LEVEL:
+                raise ValueError(f"Role level must be between 0 and {MAX_ROLE_LEVEL}")
         role.level = level
     await session.flush()
     return role
