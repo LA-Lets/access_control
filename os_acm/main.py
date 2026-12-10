@@ -15,7 +15,7 @@ def create_app() -> FastAPI:
     ]
 
     if not allowed_origins and os.getenv("APP_ENV") != "production":
-        allowed_origins = ["http://localhost:3000"]
+        allowed_origins = ["http://localhost:3000","http://localhost:5173","http://localhost:5174"]
 
     application.add_middleware(
         CORSMiddleware,
