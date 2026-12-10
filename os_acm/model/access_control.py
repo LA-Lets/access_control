@@ -1,4 +1,4 @@
-from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Index, String, Text, func
+from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Index, Integer, String, Text, func
 from sqlalchemy.orm import relationship
 from sqlalchemy.types import Uuid
 
@@ -38,6 +38,7 @@ class Role(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     name = Column(String(100), nullable=False)
     description = Column(String(500))
+    level = Column(Integer, default=0, server_default="0", nullable=False)
     is_active = Column(Boolean, default=True, server_default="true", nullable=False)
     deleted_at = Column(DateTime(timezone=True))
 
@@ -47,7 +48,7 @@ class Role(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __table_args__ = (Index("ix_roles_name_lower_unique", func.lower(name), unique=True),)
 
     def clone(self, name: str, description: str | None = None) -> "Role":
-        return Role(name=name, description=description or self.description)
+        return Role(name=name, description=description or self.description, level=self.level)
 
 
 class RolePermission(Base):

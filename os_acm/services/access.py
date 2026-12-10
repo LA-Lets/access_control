@@ -32,6 +32,16 @@ async def get_role_permissions(session: AsyncSession, role: Role | UUID) -> set[
     return set(names.all())
 
 
+async def get_user_role_level(session: AsyncSession, user_id: UUID) -> int:
+    """Return the hierarchy level of the user's active role (0 if none)."""
+    level = await session.scalar(
+        select(Role.level)
+        .join(UserRole, UserRole.role_id == Role.id)
+        .where(UserRole.user_id == user_id, Role.is_active.is_(True))
+    )
+    return int(level) if level is not None else 0
+
+
 async def check_permission(
     session: AsyncSession, user_id_or_role: UUID | Role, permission: str
 ) -> bool:

@@ -69,6 +69,7 @@ class AuthorizationCheckResponse(BaseModel):
 class RoleCreate(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     description: str | None = Field(default=None, max_length=500)
+    level: int = Field(default=0, ge=0, le=1000)
 
     @field_validator("name")
     @classmethod
@@ -79,6 +80,7 @@ class RoleCreate(BaseModel):
 class RoleUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=100)
     description: str | None = Field(default=None, max_length=500)
+    level: int | None = Field(default=None, ge=0, le=1000)
 
     @field_validator("name")
     @classmethod
@@ -92,5 +94,6 @@ class RoleRead(BaseModel):
     id: UUID
     name: str
     description: str | None = None
+    level: int = 0
     is_active: bool
     deleted_at: datetime | None = None

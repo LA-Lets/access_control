@@ -112,6 +112,7 @@ async def create_role(
     session: AsyncSession,
     name: str,
     description: str | None = None,
+    level: int = 0,
 ) -> Role:
     normalized = name.strip()
     if not normalized:
@@ -119,7 +120,7 @@ async def create_role(
     duplicate = await session.scalar(select(Role).where(Role.name.ilike(normalized)))
     if duplicate is not None:
         raise ValueError("Role name already exists")
-    role = Role(name=normalized, description=description)
+    role = Role(name=normalized, description=description, level=level)
     session.add(role)
     await session.flush()
     return role
@@ -131,6 +132,7 @@ async def update_role(
     *,
     name: str | None | object = _UNSET,
     description: str | None | object = _UNSET,
+    level: int | None | object = _UNSET,
     actor_user_id: UUID | None = None,
 ) -> Role:
     role = await _get_active_role(session, role_id)
@@ -157,6 +159,8 @@ async def update_role(
             role.name = normalized_name
     if description is not _UNSET:
         role.description = description
+    if level is not _UNSET and level is not None:
+        role.level = level
     await session.flush()
     return role
 

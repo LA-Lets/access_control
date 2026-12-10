@@ -161,7 +161,7 @@ async def create_role_route(
     current_user=Depends(require_permission(ROLE_CREATE_PERMISSION)),
 ) -> RoleRead:
     try:
-        role = await create_role(session, payload.name, payload.description)
+        role = await create_role(session, payload.name, payload.description, level=payload.level)
         await session.commit()
         return role
     except (LookupError, ValueError) as error:
@@ -490,13 +490,14 @@ async def update_role_route(
 ) -> RoleRead:
     actor_user_id = _actor_user_id(current_user)
     try:
-        role = await update_role(
-            session,
-            role_id,
-            name=_field_or_unset(payload, "name"),
-            description=_field_or_unset(payload, "description"),
-            actor_user_id=actor_user_id,
-        )
+        kwargs = {
+            "name": _field_or_unset(payload, "name"),
+            "description": _field_or_unset(payload, "description"),
+            "actor_user_id": actor_user_id,
+        }
+        if "level" in payload.model_fields_set:
+            kwargs["level"] = payload.level
+        role = await update_role(session, role_id, **kwargs)
         await session.commit()
         return role
     except (LookupError, ValueError, PermissionError) as error:
