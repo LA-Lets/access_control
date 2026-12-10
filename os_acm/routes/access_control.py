@@ -85,7 +85,7 @@ USER_ROLE_READ_PERMISSION = "access_control.user_role.read"
 USER_ROLE_REMOVE_PERMISSION = "access_control.user_role.remove"
 ROLE_USERS_LIST_PERMISSION = "access_control.role.users.list"
 AUTH_PERMISSION_CHECK_PREFIX = "auth."
-_UNSET = object()
+from os_acm.services.roles import _UNSET
 
 
 def _field_or_unset(payload, field_name: str):
