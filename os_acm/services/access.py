@@ -42,6 +42,29 @@ async def get_user_role_level(session: AsyncSession, user_id: UUID) -> int:
     return int(level) if level is not None else 0
 
 
+async def get_my_role_summary(session: AsyncSession, user_id: UUID) -> dict[str, object]:
+    """Return the authenticated user's active role and active permission names."""
+    role = await session.scalar(
+        select(Role)
+        .join(UserRole, UserRole.role_id == Role.id)
+        .where(UserRole.user_id == user_id, Role.is_active.is_(True))
+    )
+    if role is None:
+        return {
+            "role_id": None,
+            "role_name": None,
+            "level": 0,
+            "permissions": [],
+        }
+    permissions = await get_role_permissions(session, role)
+    return {
+        "role_id": role.id,
+        "role_name": role.name,
+        "level": int(role.level),
+        "permissions": sorted(permissions),
+    }
+
+
 async def check_permission(
     session: AsyncSession, user_id_or_role: UUID | Role, permission: str
 ) -> bool:

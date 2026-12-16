@@ -1,6 +1,7 @@
 from os_acm.schema.access_control import (
     AuthorizationCheckRequest,
     AuthorizationCheckResponse,
+    MyRoleRead,
     PermissionRead,
     RoleCreate,
     RoleRead,
@@ -16,6 +17,7 @@ from os_acm.schema.access_control import (
 __all__ = [
     "AuthorizationCheckRequest",
     "AuthorizationCheckResponse",
+    "MyRoleRead",
     "PermissionRead",
     "RoleCreate",
     "RoleRead",

@@ -9,6 +9,7 @@ from os_acm.core.database import get_db
 from os_acm.schema import (
     AuthorizationCheckRequest,
     AuthorizationCheckResponse,
+    MyRoleRead,
     PermissionRead,
     RoleCreate,
     RoleRead,
@@ -22,6 +23,8 @@ from os_acm.schema import (
 )
 from os_acm.services.access import (
     check_permissions,
+    get_current_user,
+    get_my_role_summary,
     require_active_auth_identity,
     require_permission,
 )
@@ -354,6 +357,19 @@ async def synchronize_service_route(
         raise _error_response(
             error if isinstance(error, (LookupError, ValueError)) else ValueError(str(error))
         ) from error
+
+
+@router.get("/users/me/role", response_model=MyRoleRead)
+async def get_my_role_route(
+    response: Response,
+    session: AsyncSession = Depends(get_db),
+    current_user=Depends(get_current_user),
+) -> MyRoleRead:
+    """Return the authenticated caller's own active role and permission names."""
+    response.headers["Cache-Control"] = "no-store"
+    user_id = _actor_user_id(current_user)
+    summary = await get_my_role_summary(session, user_id)
+    return MyRoleRead(**summary)
 
 
 @router.put("/users/{user_id}/role", response_model=UserRoleRead)

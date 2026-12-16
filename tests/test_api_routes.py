@@ -41,7 +41,10 @@ def test_each_access_control_route_has_a_distinct_declared_permission():
     internal_routes = []
 
     for route in api_routes:
-        if route.path == "/access-control/authorization/check":
+        if route.path in {
+            "/access-control/authorization/check",
+            "/access-control/users/me/role",
+        }:
             internal_routes.append(route)
             continue
         permission_dependencies = [
@@ -82,7 +85,7 @@ def test_each_access_control_route_has_a_distinct_declared_permission():
     declared_names = {
         name for name, _ in load_permission_config(str(permission_file))
     }
-    assert len(internal_routes) == 1
+    assert len(internal_routes) == 2
     assert len(set(required_permissions)) == len(required_permissions)
     assert set(required_permissions) == declared_names
 
@@ -414,3 +417,112 @@ async def test_role_and_user_role_routes_forward_actor_and_map_permission_error_
             await invoke(session)
         assert forbidden.value.status_code == 403
         assert session.rolled_back is True
+
+
+@pytest.mark.asyncio
+async def test_get_my_role_endpoint_returns_scoped_active_data_with_no_store(
+    session,
+    monkeypatch,
+):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from os_acm.core.database import get_db
+    from os_acm.model import Permission, Role, RolePermission, Service, UserRole
+    from os_acm.services.access import get_current_user
+
+    user_id = uuid4()
+    other_user_id = uuid4()
+    unassigned_user_id = uuid4()
+
+    service_active = Service(
+        identifier="oms",
+        name="OMS",
+        permission_config_path="acm_permissions.py",
+        is_active=True,
+    )
+    service_inactive = Service(
+        identifier="legacy",
+        name="Legacy",
+        permission_config_path="acm_permissions.py",
+        is_active=False,
+    )
+    session.add_all([service_active, service_inactive])
+    await session.flush()
+
+    perm_dar = Permission(name="oms.dar.list", service_id=service_active.id, is_active=True)
+    perm_expense = Permission(name="oms.expense.create", service_id=service_active.id, is_active=True)
+    perm_inactive = Permission(name="oms.secret.read", service_id=service_active.id, is_active=False)
+    perm_inactive_svc = Permission(name="legacy.read", service_id=service_inactive.id, is_active=True)
+    session.add_all([perm_dar, perm_expense, perm_inactive, perm_inactive_svc])
+    await session.flush()
+
+    role_sales = Role(name="Sales Executive", level=1, is_active=True)
+    role_inactive = Role(name="Old Role", level=5, is_active=False)
+    session.add_all([role_sales, role_inactive])
+    await session.flush()
+
+    session.add_all(
+        [
+            RolePermission(role_id=role_sales.id, permission_id=perm_dar.id),
+            RolePermission(role_id=role_sales.id, permission_id=perm_expense.id),
+            RolePermission(role_id=role_sales.id, permission_id=perm_inactive.id),
+            RolePermission(role_id=role_sales.id, permission_id=perm_inactive_svc.id),
+            UserRole(user_id=user_id, role_id=role_sales.id),
+            UserRole(user_id=other_user_id, role_id=role_inactive.id),
+        ]
+    )
+    await session.commit()
+
+    test_app = FastAPI()
+    test_app.include_router(router)
+    active_user = {"id": user_id}
+
+    async def override_db():
+        yield session
+
+    async def override_current_user():
+        return SimpleNamespace(id=active_user["id"], user_id=active_user["id"])
+
+    test_app.dependency_overrides[get_db] = override_db
+    test_app.dependency_overrides[get_current_user] = override_current_user
+
+    with TestClient(test_app) as client:
+        # 1. Authenticated user gets own active role & active permissions with Cache-Control: no-store
+        res = client.get("/access-control/users/me/role")
+        assert res.status_code == 200
+        assert res.headers.get("cache-control") == "no-store"
+        assert res.json() == {
+            "role_id": str(role_sales.id),
+            "role_name": "Sales Executive",
+            "level": 1,
+            "permissions": ["oms.dar.list", "oms.expense.create"],
+        }
+
+        # 2. Existing admin endpoints remain 403 Forbidden for normal users
+        assert client.get(f"/access-control/users/{other_user_id}/role").status_code == 403
+        assert client.get("/access-control/roles").status_code == 403
+
+        # 3. Inactive role user gets empty/null summary
+        active_user["id"] = other_user_id
+        inactive_res = client.get("/access-control/users/me/role")
+        assert inactive_res.status_code == 200
+        assert inactive_res.headers.get("cache-control") == "no-store"
+        assert inactive_res.json() == {
+            "role_id": None,
+            "role_name": None,
+            "level": 0,
+            "permissions": [],
+        }
+
+        # 4. Unassigned user gets empty/null summary
+        active_user["id"] = unassigned_user_id
+        unassigned_res = client.get("/access-control/users/me/role")
+        assert unassigned_res.status_code == 200
+        assert unassigned_res.headers.get("cache-control") == "no-store"
+        assert unassigned_res.json() == {
+            "role_id": None,
+            "role_name": None,
+            "level": 0,
+            "permissions": [],
+        }

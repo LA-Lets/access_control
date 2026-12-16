@@ -97,3 +97,10 @@ class RoleRead(BaseModel):
     level: int = 0
     is_active: bool
     deleted_at: datetime | None = None
+
+
+class MyRoleRead(BaseModel):
+    role_id: UUID | None = None
+    role_name: str | None = None
+    level: int = 0
+    permissions: list[str] = Field(default_factory=list)
