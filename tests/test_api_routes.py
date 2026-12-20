@@ -526,3 +526,97 @@ async def test_get_my_role_endpoint_returns_scoped_active_data_with_no_store(
             "level": 0,
             "permissions": [],
         }
+
+
+@pytest.mark.asyncio
+async def test_list_services_returns_active_and_deactivated_and_supports_active_filter(
+    session,
+):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from os_acm.core.database import get_db
+    from os_acm.model import Permission, Role, RolePermission, Service, UserRole
+    from os_acm.services.access import get_current_user
+
+    admin_id = uuid4()
+    svc_active = Service(
+        identifier="oms",
+        name="OMS",
+        permission_config_path="acm_permissions.py",
+        is_active=True,
+    )
+    svc_other = Service(
+        identifier="billing",
+        name="Billing",
+        permission_config_path="acm_permissions.py",
+        is_active=True,
+    )
+    session.add_all([svc_active, svc_other])
+    await session.flush()
+
+    perm_list = Permission(name="access_control.service.list", service_id=svc_active.id, is_active=True)
+    perm_toggle = Permission(
+        name="access_control.service.active.update",
+        service_id=svc_active.id,
+        is_active=True,
+    )
+    session.add_all([perm_list, perm_toggle])
+    await session.flush()
+
+    admin_role = Role(name="Admin", level=100, is_active=True)
+    session.add(admin_role)
+    await session.flush()
+    session.add_all(
+        [
+            RolePermission(role_id=admin_role.id, permission_id=perm_list.id),
+            RolePermission(role_id=admin_role.id, permission_id=perm_toggle.id),
+            UserRole(user_id=admin_id, role_id=admin_role.id),
+        ]
+    )
+    await session.commit()
+
+    test_app = FastAPI()
+    test_app.include_router(router)
+
+    async def override_db():
+        yield session
+
+    async def override_current_user():
+        return SimpleNamespace(id=admin_id, user_id=admin_id)
+
+    test_app.dependency_overrides[get_db] = override_db
+    test_app.dependency_overrides[get_current_user] = override_current_user
+
+    with TestClient(test_app) as client:
+        # Deactivate billing service
+        deact = client.patch(
+            f"/access-control/services/{svc_other.id}/active",
+            json={"active": False},
+        )
+        assert deact.status_code == 200
+        assert deact.json()["is_active"] is False
+
+        # Default GET /services returns both active and deactivated services
+        all_res = client.get("/access-control/services")
+        assert all_res.status_code == 200
+        assert [s["identifier"] for s in all_res.json()] == ["billing", "oms"]
+        assert all_res.json()[0]["is_active"] is False
+
+        # ?active=true returns only active services
+        true_res = client.get("/access-control/services?active=true")
+        assert true_res.status_code == 200
+        assert [s["identifier"] for s in true_res.json()] == ["oms"]
+
+        # ?active=false returns only deactivated services
+        false_res = client.get("/access-control/services?active=false")
+        assert false_res.status_code == 200
+        assert [s["identifier"] for s in false_res.json()] == ["billing"]
+
+        # Reactivate billing service
+        react = client.patch(
+            f"/access-control/services/{svc_other.id}/active",
+            json={"active": True},
+        )
+        assert react.status_code == 200
+        assert react.json()["is_active"] is True

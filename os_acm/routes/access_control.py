@@ -245,10 +245,11 @@ async def register_service_route(
 
 @router.get("/services", response_model=list[ServiceRead])
 async def list_services_route(
+    active: bool | None = Query(default=None),
     session: AsyncSession = Depends(get_db),
     _current_user=Depends(require_permission(SERVICE_LIST_PERMISSION)),
 ) -> list[ServiceRead]:
-    return await list_services(session)
+    return await list_services(session, include_inactive=True, active=active)
 
 
 @router.get("/services/{service_id}", response_model=ServiceRead)

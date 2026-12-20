@@ -112,8 +112,15 @@ async def list_service_permissions(
     return list((await session.scalars(statement)).all())
 
 
-async def list_services(session: AsyncSession, include_inactive: bool = False) -> list[Service]:
+async def list_services(
+    session: AsyncSession,
+    include_inactive: bool = False,
+    *,
+    active: bool | None = None,
+) -> list[Service]:
     statement = select(Service).order_by(Service.identifier)
-    if not include_inactive:
+    if active is not None:
+        statement = statement.where(Service.is_active.is_(active))
+    elif not include_inactive:
         statement = statement.where(Service.is_active.is_(True))
     return list((await session.scalars(statement)).all())
