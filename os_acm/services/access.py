@@ -137,9 +137,11 @@ def _resolve_verified_user_id(token: str) -> UUID:
 
     with session_factory() as session:
         identity = auth_service.get_identity(session, user_id)
+        session_active = auth_service.is_session_active(session, claims)
 
     if (
-        identity is None
+        not session_active
+        or identity is None
         or identity.user_id != user_id
         or not identity.is_active
         or not identity.is_verified

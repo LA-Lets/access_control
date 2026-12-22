@@ -55,10 +55,11 @@ from os_acm.services.roles import (
     update_role,
 )
 from os_acm.services.services import (
+    ServiceAlreadyRegistered,
     get_service,
     list_service_permissions,
     list_services,
-    register_service_with_status,
+    register_service,
     set_service_active,
     update_service,
 )
@@ -142,6 +143,8 @@ def _error_response(error: LookupError | ValueError | PermissionError) -> HTTPEx
         code = status.HTTP_403_FORBIDDEN
     elif isinstance(error, LookupError):
         code = status.HTTP_404_NOT_FOUND
+    elif isinstance(error, ServiceAlreadyRegistered):
+        code = status.HTTP_409_CONFLICT
     else:
         code = status.HTTP_400_BAD_REQUEST
     return HTTPException(status_code=code, detail=str(error))
@@ -163,11 +166,18 @@ async def create_role_route(
     session: AsyncSession = Depends(get_db),
     current_user=Depends(require_permission(ROLE_CREATE_PERMISSION)),
 ) -> RoleRead:
+    actor_user_id = _actor_user_id(current_user)
     try:
-        role = await create_role(session, payload.name, payload.description, level=payload.level)
+        role = await create_role(
+            session,
+            payload.name,
+            payload.description,
+            level=payload.level,
+            actor_user_id=actor_user_id,
+        )
         await session.commit()
         return role
-    except (LookupError, ValueError) as error:
+    except (LookupError, ValueError, PermissionError) as error:
         await session.rollback()
         raise _error_response(error) from error
 
@@ -217,12 +227,11 @@ async def permission_roles_route(
 @router.post("/services", response_model=ServiceRead, status_code=status.HTTP_201_CREATED)
 async def register_service_route(
     payload: ServiceCreate,
-    response: Response,
     session: AsyncSession = Depends(get_db),
     _current_user=Depends(require_permission(SERVICE_CREATE_PERMISSION)),
 ) -> ServiceRead:
     try:
-        service, created = await register_service_with_status(
+        service = await register_service(
             session,
             payload.identifier,
             payload.name,
@@ -230,7 +239,6 @@ async def register_service_route(
             payload.description,
         )
         await session.commit()
-        response.status_code = status.HTTP_201_CREATED if created else status.HTTP_200_OK
         return service
     except (LookupError, ValueError) as error:
         await session.rollback()
@@ -303,7 +311,7 @@ async def set_service_active_route(
         service = await set_service_active(session, service_id, payload.active)
         await session.commit()
         return service
-    except LookupError as error:
+    except (LookupError, PermissionError) as error:
         await session.rollback()
         raise _error_response(error) from error
 

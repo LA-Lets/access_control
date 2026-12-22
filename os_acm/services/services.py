@@ -3,44 +3,22 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from os_acm.model import Permission, Service
+from os_acm.services.bootstrap import ACM_SERVICE_IDENTIFIER
 from os_acm.services.permission_sources import resolve_permission_config_path
 
 _UNSET = object()
 
 
+class ServiceAlreadyRegistered(ValueError):
+    pass
+
+
 def _trusted_path(path: str) -> str:
     return resolve_permission_config_path(path)
-
-
-async def register_service_with_status(
-    session: AsyncSession,
-    identifier: str,
-    name: str,
-    permission_config_path: str,
-    description: str | None = None,
-) -> tuple[Service, bool]:
-    path = await asyncio.to_thread(_trusted_path, permission_config_path)
-    service = await session.scalar(select(Service).where(Service.identifier == identifier))
-    created = service is None
-    if service is None:
-        service = Service(
-            identifier=identifier,
-            name=name,
-            description=description,
-            permission_config_path=path,
-        )
-        session.add(service)
-    else:
-        service.name = name
-        service.description = description
-        service.permission_config_path = path
-        service.is_active = True
-        service.deleted_at = None
-    await session.flush()
-    return service, created
 
 
 async def register_service(
@@ -50,9 +28,26 @@ async def register_service(
     permission_config_path: str,
     description: str | None = None,
 ) -> Service:
-    service, _ = await register_service_with_status(
-        session, identifier, name, permission_config_path, description
+    """Register a new service.
+
+    Changing or reactivating an existing one goes through update_service and
+    set_service_active, which have their own permissions.
+    """
+    already_registered = ServiceAlreadyRegistered(f"Service {identifier!r} is already registered")
+    if await session.scalar(select(Service.id).where(Service.identifier == identifier)):
+        raise already_registered
+    path = await asyncio.to_thread(_trusted_path, permission_config_path)
+    service = Service(
+        identifier=identifier,
+        name=name,
+        description=description,
+        permission_config_path=path,
     )
+    session.add(service)
+    try:
+        await session.flush()
+    except IntegrityError as error:
+        raise already_registered from error
     return service
 
 
@@ -92,6 +87,9 @@ async def set_service_active(session: AsyncSession, service_id: UUID, active: bo
     service = await session.get(Service, service_id)
     if service is None:
         raise LookupError("Service not found")
+    if not active and service.identifier == ACM_SERVICE_IDENTIFIER:
+        # Its permissions are the ones needed to turn it back on.
+        raise PermissionError("The access control service cannot be deactivated")
     service.is_active = active
     service.deleted_at = None if active else datetime.now(UTC)
     await session.flush()

@@ -19,6 +19,14 @@ def validate_permission_name(name: str) -> str:
     return normalized
 
 
+def require_service_prefix(service: Service, names: Iterable[str]) -> None:
+    """A service may only declare permissions in its own namespace."""
+    prefixes = (f"{service.identifier}.", f"{service.identifier.replace('-', '_')}.")
+    for name in names:
+        if not name.startswith(prefixes):
+            raise ValueError(f"Permission {name!r} must start with {prefixes[-1]!r}")
+
+
 async def register_permissions(
     session: AsyncSession,
     service: Service,
@@ -28,6 +36,7 @@ async def register_permissions(
     names = list(dict.fromkeys(validate_permission_name(name) for name in permissions))
     if not names:
         return []
+    require_service_prefix(service, names)
     existing = {
         permission.name: permission
         for permission in (
@@ -111,6 +120,7 @@ def load_permission_config(path: str) -> list[tuple[str, str | None]]:
 async def synchronize_permissions(session: AsyncSession, service: Service) -> list[Permission]:
     declarations = await asyncio.to_thread(load_permission_config, service.permission_config_path)
     names = {name for name, _ in declarations}
+    require_service_prefix(service, names)
     conflicting = await session.scalar(
         select(Permission)
         .where(Permission.name.in_(names), Permission.service_id != service.id)

@@ -26,6 +26,41 @@ class PermissionConfigSourceUnavailable(RuntimeError):
     pass
 
 
+def _split_setting(value: str) -> list[str]:
+    return [item.strip() for item in value.split(",") if item.strip()]
+
+
+def _require_approved_repository(owner: str, repo: str) -> None:
+    approved = {
+        item.lower() for item in _split_setting(settings.permission_source_allowed_repositories)
+    }
+    if not {f"{owner}/{repo}".lower(), f"{owner}/*".lower()} & approved:
+        raise ValueError("Permission configuration repository is not approved.")
+
+
+def _require_commit_on_approved_branch(owner: str, repo: str, sha: str) -> None:
+    """Reject commits that were never merged.
+
+    GitHub serves commits from forks and unmerged pull requests under the parent
+    repository's path, so the repository name alone does not prove a commit was reviewed.
+    """
+    for branch in _split_setting(settings.permission_source_allowed_branches):
+        response = _request_github(
+            "api.github.com",
+            f"/repos/{owner}/{repo}/compare/{branch}...{sha}",
+            {"Accept": "application/vnd.github+json", "User-Agent": "os-acm"},
+        )
+        try:
+            payload = json.loads(response)
+        except (json.JSONDecodeError, UnicodeDecodeError) as error:
+            raise PermissionConfigSourceUnavailable(
+                "GitHub returned an invalid comparison response."
+            ) from error
+        if isinstance(payload, dict) and payload.get("status") in {"identical", "behind"}:
+            return
+    raise ValueError("Permission configuration commit is not on an approved branch.")
+
+
 def resolve_permission_config_path(path: str) -> str:
     source = path.strip()
     if not source:
@@ -37,11 +72,14 @@ def resolve_permission_config_path(path: str) -> str:
         repo = blob_match.group("repo")
         ref = blob_match.group("ref")
         file_path = blob_match.group("file_path")
-        sha = (
-            ref.lower()
-            if _COMMIT_SHA.fullmatch(ref) is not None
-            else _resolve_commit_sha(owner, repo, ref)
-        )
+        _require_approved_repository(owner, repo)
+        if _COMMIT_SHA.fullmatch(ref) is not None:
+            sha = ref.lower()
+            _require_commit_on_approved_branch(owner, repo, sha)
+        elif ref in _split_setting(settings.permission_source_allowed_branches):
+            sha = _resolve_commit_sha(owner, repo, ref)
+        else:
+            raise ValueError("Permission configuration branch is not approved.")
         pinned_url = _raw_url(owner, repo, sha, file_path)
         _read_pinned_github_config(pinned_url)
         return pinned_url
@@ -52,6 +90,8 @@ def resolve_permission_config_path(path: str) -> str:
         repo = raw_match.group("repo")
         sha = raw_match.group("sha").lower()
         file_path = raw_match.group("file_path")
+        _require_approved_repository(owner, repo)
+        _require_commit_on_approved_branch(owner, repo, sha)
         pinned_url = _raw_url(owner, repo, sha, file_path)
         _read_pinned_github_config(pinned_url)
         return pinned_url
@@ -112,6 +152,8 @@ def _read_pinned_github_config(url: str) -> bytes:
         raise ValueError("Remote permission source must use a pinned GitHub commit.")
     owner = match.group("owner")
     repo = match.group("repo")
+    # Also applies to paths stored before the allowlist existed.
+    _require_approved_repository(owner, repo)
     sha = match.group("sha").lower()
     file_path = match.group("file_path")
     return _request_github(

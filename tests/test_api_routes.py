@@ -19,6 +19,7 @@ from os_acm.schema import (
 )
 from os_acm.services.permissions import load_permission_config
 from os_acm.services.permission_sources import PermissionConfigSourceUnavailable
+from os_acm.services.services import ServiceAlreadyRegistered
 
 
 class FakeSession:
@@ -91,43 +92,59 @@ def test_each_access_control_route_has_a_distinct_declared_permission():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("created", "expected_status"), [(True, 201), (False, 200)])
-async def test_register_service_route_returns_status_for_create_or_update(
-    monkeypatch, created, expected_status
-):
+async def test_register_service_route_returns_the_new_service(monkeypatch):
     session = FakeSession()
-    response = Response()
     service = SimpleNamespace(identifier="orders")
 
     async def register(*_args):
-        return service, created
+        return service
 
-    monkeypatch.setattr(routes, "register_service_with_status", register)
+    monkeypatch.setattr(routes, "register_service", register)
     result = await routes.register_service_route(
         ServiceCreate(
             identifier="orders",
             name="Orders",
             permission_config_path="orders_permissions.py",
         ),
-        response=response,
         session=session,
         _current_user=object(),
     )
 
     assert result is service
-    assert response.status_code == expected_status
     assert session.committed is True
+
+
+@pytest.mark.asyncio
+async def test_register_service_route_refuses_an_existing_identifier(monkeypatch):
+    session = FakeSession()
+
+    async def taken(*_args):
+        raise ServiceAlreadyRegistered("Service already registered: orders")
+
+    monkeypatch.setattr(routes, "register_service", taken)
+    with pytest.raises(HTTPException) as error:
+        await routes.register_service_route(
+            ServiceCreate(
+                identifier="orders",
+                name="Orders",
+                permission_config_path="orders_permissions.py",
+            ),
+            session=session,
+            _current_user=object(),
+        )
+
+    assert error.value.status_code == 409
+    assert session.rolled_back is True
 
 
 @pytest.mark.asyncio
 async def test_register_service_route_reports_github_unavailable(monkeypatch):
     session = FakeSession()
-    response = Response()
 
     async def unavailable(*_args):
         raise PermissionConfigSourceUnavailable("GitHub unavailable")
 
-    monkeypatch.setattr(routes, "register_service_with_status", unavailable)
+    monkeypatch.setattr(routes, "register_service", unavailable)
 
     with pytest.raises(HTTPException) as error:
         await routes.register_service_route(
@@ -139,7 +156,6 @@ async def test_register_service_route_reports_github_unavailable(monkeypatch):
                     "os_auth/integration/acm_permissions.py"
                 ),
             ),
-            response=response,
             session=session,
             _current_user=object(),
         )

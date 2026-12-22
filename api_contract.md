@@ -72,9 +72,9 @@ credentials return `401`; an unconfigured endpoint returns `503`.
 ```json
 {
   "id": "uuid",
-  "identifier": "tms",
-  "name": "Task Management System",
-  "description": "TMS authorization service",
+  "identifier": "auth",
+  "name": "Auth",
+  "description": "Auth service",
   "permission_config_path": "/opt/acm/permissions/tms.py",
   "is_active": true,
   "deleted_at": null
@@ -98,7 +98,10 @@ self-modification safeguards (returning `403 Forbidden` on violation):
 
 - A caller cannot modify their own `UserRole` assignment, and non-administrators
   cannot modify their own assigned role.
-- Only an active user holding `ACM Administrator` can manage, clone, assign,
+- `ACM Administrator` cannot be cloned.
+- Non-administrators cannot create, manage, clone, or assign a role whose level
+  is above their own, or raise a role above their own level.
+- Only an active user holding `ACM Administrator` can manage, assign,
   or replace `ACM Administrator` (including changing `ACM Administrator`
   permissions and description) or users holding `ACM Administrator`. No caller
   can rename or delete `ACM Administrator`, and non-administrators cannot rename
@@ -112,7 +115,9 @@ self-modification safeguards (returning `403 Forbidden` on violation):
 
 Permission: `access_control.role.create`
 
-Creates an active role.
+Creates an active role. The name `ACM Administrator` is reserved, including
+variations in case and spacing. A role level above the caller's own returns
+`403 Forbidden`.
 
 Request:
 
@@ -327,28 +332,30 @@ GitHub source.
 
 Permission: `access_control.service.create`
 
-Registers a service or reactivates/updates an existing service identifier.
+Registers a new service. An identifier that already exists, active or not, is
+refused with `409 Conflict`; use the update and activation endpoints instead.
 The configuration source can be either an existing `.py` file under
-`PERMISSION_CONFIG_ROOT`, or the Auth permission file on GitHub:
+`PERMISSION_CONFIG_ROOT`, or a permission file in an approved GitHub repository,
+for example
 `https://github.com/LA-Lets/auth/blob/main/os_auth/integration/acm_permissions.py`.
-For GitHub sources, ACM resolves `main` to a commit SHA during registration
-and stores a pinned `raw.githubusercontent.com` URL. The source must be the
-specified file in the `LA-Lets/auth` repository; arbitrary hosts and paths
-are rejected.
+For GitHub sources, ACM resolves the branch to a commit SHA during registration
+and stores a pinned `raw.githubusercontent.com` URL. Only repositories in
+`PERMISSION_SOURCE_ALLOWED_REPOSITORIES` and branches in
+`PERMISSION_SOURCE_ALLOWED_BRANCHES` are accepted, and a commit must already be
+on one of those branches.
 
 Request:
 
 ```json
 {
-  "identifier": "tms",
-  "name": "Task Management System",
-  "description": "TMS authorization service",
+  "identifier": "auth",
+  "name": "Auth",
+  "description": "Auth service",
   "permission_config_path": "https://github.com/LA-Lets/auth/blob/main/os_auth/integration/acm_permissions.py"
 }
 ```
 
-Response: `201 Created` when a service is new; `200 OK` when an existing
-service is updated or reactivated. Both responses use [`ServiceRead`](#serviceread).
+Response: `201 Created`, [`ServiceRead`](#serviceread).
 
 ### `GET /access-control/services`
 
@@ -397,7 +404,9 @@ Response: `200 OK`, [`ServiceRead`](#serviceread).
 Permission: `access_control.service.active.update`
 
 Activates or deactivates a service. Deactivating a service immediately
-prevents all of its permissions from authorizing requests.
+prevents all of its permissions from authorizing requests. The
+`access_control` service itself cannot be deactivated (`403 Forbidden`), because
+nobody could then turn it back on.
 
 Request:
 

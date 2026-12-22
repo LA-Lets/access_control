@@ -630,3 +630,11 @@ alembic/         database migrations
 tests/           isolated automated tests
 api_contract.md  complete route and function contract
 ```
+
+## Security rules for services and deployments
+
+- A service may only declare permissions that start with its own identifier, for example `oms.` for `oms`. For an identifier with dashes, underscores work too (`stock-room` may use `stock_room.`).
+- Permission files may only come from `PERMISSION_SOURCE_ALLOWED_REPOSITORIES` (exact `owner/name` entries or `owner/*`) and `PERMISSION_SOURCE_ALLOWED_BRANCHES`.
+- If the `access_control` service is already inactive, run `os-acm-bootstrap-admin --reactivate-acm-service` on the server to restore it.
+- Build the image with `docker build --secret id=gh_token,env=GH_TOKEN .`. The token is not stored in the image or its history.
+- `FORWARDED_ALLOW_IPS` lists the proxies whose `X-Forwarded-For` header is believed. `.env` is never copied into the image, and values from the environment win over a mounted `.env`.

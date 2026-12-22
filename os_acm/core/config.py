@@ -9,6 +9,12 @@ class Settings(BaseSettings):
     app_env: str
     database_url: str = Field(validation_alias="ACM_DATABASE_URL")
     permission_config_root: str = "."
+    # Comma-separated "owner/repository" entries; "owner/*" allows every repository of an owner.
+    permission_source_allowed_repositories: str = (
+        "LA-Lets/auth,LA-Lets/access_control,LA-Lets/oms,"
+        "slime306-sky/oms,slime306-sky/face_verification"
+    )
+    permission_source_allowed_branches: str = "main"
     default_role_id: UUID | None = None
     bootstrap_admin_user_id: UUID | None = None
     authorization_token: SecretStr | None = Field(

@@ -51,11 +51,30 @@ async def test_register_permissions_is_idempotent_and_deduplicates_names(session
 @pytest.mark.asyncio
 async def test_register_permissions_rejects_name_owned_by_another_service(session):
     owner = await _service(session, "orders")
-    other = await _service(session, "billing")
-    await register_permissions(session, owner, ["orders.read"])
+    other = await _service(session, "orders.archive")
+    await register_permissions(session, owner, ["orders.archive.read"])
 
     with pytest.raises(ValueError, match="belongs to another service"):
-        await register_permissions(session, other, ["orders.read"])
+        await register_permissions(session, other, ["orders.archive.read"])
+
+
+@pytest.mark.asyncio
+async def test_services_can_only_declare_permissions_in_their_own_namespace(session, tmp_path):
+    config = tmp_path / "billing_permissions.py"
+    config.write_text('add_permission("orders.refund")\n', encoding="utf-8")
+    billing = await _service(session, "billing", str(config))
+
+    with pytest.raises(ValueError, match="must start with"):
+        await register_permissions(session, billing, ["orders.refund"])
+    with pytest.raises(ValueError, match="must start with"):
+        await synchronize_permissions(session, billing)
+    # "billing" is not a prefix of another service that merely starts the same way.
+    with pytest.raises(ValueError, match="must start with"):
+        await register_permissions(session, billing, ["billing_admin.read"])
+    assert await list_permissions(session) == []
+
+    dashed = await _service(session, "stock-room")
+    await register_permissions(session, dashed, ["stock-room.read", "stock_room.write"])
 
 
 @pytest.mark.asyncio
@@ -199,7 +218,7 @@ def test_permission_sources_reject_untrusted_or_unpinned_urls(source):
         permission_sources.resolve_permission_config_path(source)
 
 
-def test_permission_sources_accept_any_github_python_file(monkeypatch):
+def test_permission_sources_accept_each_approved_repository(monkeypatch):
     import json
 
     commit_sha = "b" * 40
@@ -225,3 +244,53 @@ def test_permission_sources_accept_any_github_python_file(monkeypatch):
         "raw.githubusercontent.com",
         f"/slime306-sky/oms/{commit_sha}/os_oms/integration/acm_permissions.py",
     )
+
+
+_UNAPPROVED = "https://github.com/someone-else/oms/blob/main/permissions.py"
+
+
+def test_permission_sources_reject_unapproved_repositories_and_branches(monkeypatch):
+    monkeypatch.setattr(
+        permission_sources, "_request_github", lambda *_: pytest.fail("must not be fetched")
+    )
+    sha = "c" * 40
+    for source in (
+        _UNAPPROVED,
+        f"https://raw.githubusercontent.com/someone-else/oms/{sha}/permissions.py",
+        "https://github.com/LA-Lets/auth/blob/unreviewed/permissions.py",
+    ):
+        with pytest.raises(ValueError, match="not approved"):
+            permission_sources.resolve_permission_config_path(source)
+    # A path stored before the allowlist existed is rejected when it is next read.
+    with pytest.raises(ValueError, match="not approved"):
+        load_permission_config(
+            f"https://raw.githubusercontent.com/someone-else/oms/{sha}/permissions.py"
+        )
+
+
+@pytest.mark.parametrize(
+    ("comparison", "accepted"),
+    [("identical", True), ("behind", True), ("ahead", False), ("diverged", False)],
+)
+def test_pinned_commits_must_already_be_on_an_approved_branch(monkeypatch, comparison, accepted):
+    sha = "d" * 40
+    requests = []
+
+    def request_github(host, path, headers):
+        requests.append(path)
+        if host == "api.github.com":
+            return ('{"status":"' + comparison + '"}').encode()
+        return b'add_permission("auth.users.list")\n'
+
+    monkeypatch.setattr(permission_sources, "_request_github", request_github)
+    for source in (
+        f"https://raw.githubusercontent.com/LA-Lets/auth/{sha}/permissions.py",
+        f"https://github.com/LA-Lets/auth/blob/{sha}/permissions.py",
+    ):
+        requests.clear()
+        if accepted:
+            assert permission_sources.resolve_permission_config_path(source).count(sha) == 1
+        else:
+            with pytest.raises(ValueError, match="not on an approved branch"):
+                permission_sources.resolve_permission_config_path(source)
+        assert requests[0] == f"/repos/LA-Lets/auth/compare/main...{sha}"

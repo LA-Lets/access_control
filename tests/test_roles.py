@@ -252,6 +252,8 @@ async def test_user_role_assignment_rejects_missing_and_inactive_roles(session):
 from os_acm.services.roles import (
     ADMIN_ROLE_NAME,
     ROLE_PERMISSION_ASSIGN_ANY_PERMISSION,
+    ensure_can_change_account_status,
+    ensure_can_grant_role,
 )
 
 
@@ -549,11 +551,13 @@ async def test_admin_can_manage_admin_role_permissions_except_rename_delete_and_
             session, admin_role.id, name="Renamed", actor_user_id=first_admin_id
         )
 
-    # Admin CAN clone ACM Administrator, manage other roles, and assign/remove other users
-    cloned_admin = await clone_role(
-        session, admin_role.id, "Delegated Admin", actor_user_id=first_admin_id
-    )
-    assert await session.get(RolePermission, (cloned_admin.id, held_perm.id)) is not None
+    # Nobody can clone ACM Administrator: a copy would lose the name-based safeguards
+    with pytest.raises(PermissionError, match="cannot be cloned"):
+        await clone_role(
+            session, admin_role.id, "Delegated Admin", actor_user_id=first_admin_id
+        )
+
+    # Admin CAN manage other roles and assign/remove other users
 
     await assign_role(session, target_user_id, admin_role.id, actor_user_id=first_admin_id)
     assert (await get_user_role(session, target_user_id)).role_id == admin_role.id
@@ -566,3 +570,73 @@ async def test_admin_can_manage_admin_role_permissions_except_rename_delete_and_
         session, other_role.id, unheld_perm.id, actor_user_id=first_admin_id
     )
     assert await session.get(RolePermission, (other_role.id, unheld_perm.id)) is not None
+
+
+async def _user_with_role(session, name, level=0, permissions=()):
+    role = await create_role(session, name, level=level)
+    for permission in permissions:
+        await assign_permission(session, role.id, permission.id)
+    user_id = uuid4()
+    await assign_role(session, user_id, role.id)
+    return user_id, role
+
+
+@pytest.mark.asyncio
+async def test_role_creation_is_limited_to_the_actors_authority(session):
+    manager_id, _ = await _user_with_role(session, "Manager", level=10)
+    admin_id, _ = await _user_with_role(session, ADMIN_ROLE_NAME)
+
+    for reserved in (ADMIN_ROLE_NAME, "acm  administrator", "ACM\u00a0Administrator"):
+        for actor in (manager_id, admin_id):
+            with pytest.raises(PermissionError, match="reserved"):
+                await create_role(session, reserved, actor_user_id=actor)
+    with pytest.raises(PermissionError, match="level above your own"):
+        await create_role(session, "Too senior", level=11, actor_user_id=manager_id)
+    with pytest.raises(PermissionError, match="no active role"):
+        await create_role(session, "Anything", actor_user_id=uuid4())
+
+    junior = await create_role(session, "Junior", level=10, actor_user_id=manager_id)
+    with pytest.raises(PermissionError, match="level above your own"):
+        await update_role(session, junior.id, level=20, actor_user_id=manager_id)
+    assert (await create_role(session, "Director", level=20, actor_user_id=admin_id)).level == 20
+
+
+@pytest.mark.asyncio
+async def test_lower_level_actor_cannot_manage_higher_level_roles_even_with_assign_any(session):
+    *_, assign_any = await _setup_hierarchy_fixture(session)
+    manager_id, _ = await _user_with_role(session, "Manager", 10, [assign_any])
+    _, director = await _user_with_role(session, "Director", 20)
+
+    for attempt in (
+        assign_role(session, uuid4(), director.id, actor_user_id=manager_id),
+        clone_role(session, director.id, "Copy", actor_user_id=manager_id),
+        update_role(session, director.id, level=0, actor_user_id=manager_id),
+        ensure_can_grant_role(session, manager_id, director.id),
+    ):
+        with pytest.raises(PermissionError, match="above your own level"):
+            await attempt
+
+
+@pytest.mark.asyncio
+async def test_account_status_changes_require_seniority(session):
+    _, _, held, unheld, _ = await _setup_hierarchy_fixture(session)
+    admin_id, _ = await _user_with_role(session, ADMIN_ROLE_NAME)
+    hr_id, _ = await _user_with_role(session, "HR", 10, [held])
+    peer_id, _ = await _user_with_role(session, "Peer", 10, [unheld])
+    junior_id, _ = await _user_with_role(session, "Junior", 0, [unheld])
+    director_id, _ = await _user_with_role(session, "Director", 20)
+
+    async def allowed(actor, target):
+        try:
+            await ensure_can_change_account_status(session, actor, target)
+        except PermissionError:
+            return False
+        return True
+
+    assert await allowed(hr_id, junior_id)
+    assert await allowed(hr_id, uuid4())
+    assert await allowed(admin_id, director_id)
+    assert not await allowed(hr_id, admin_id)
+    assert not await allowed(hr_id, director_id)
+    assert not await allowed(hr_id, peer_id)
+    assert not await allowed(hr_id, hr_id)

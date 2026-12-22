@@ -7,7 +7,11 @@ from sqlalchemy.exc import IntegrityError
 from os_acm.core.config import settings
 from os_acm.model import Permission, Role, RolePermission, Service, UserRole
 from os_acm.services import assign_role, bootstrap_administrator, create_role
-from os_acm.services.services import register_service_with_status
+from os_acm.services.services import (
+    ServiceAlreadyRegistered,
+    register_service,
+    set_service_active,
+)
 from os_acm.services.bootstrap import (
     ADMIN_PERMISSIONS,
     ADMIN_ROLE_NAME,
@@ -184,27 +188,19 @@ async def test_users_and_roles_are_isolated(session):
 
 
 @pytest.mark.asyncio
-async def test_service_registration_reports_created_vs_existing(
+async def test_service_registration_never_changes_an_existing_service(
     session, tmp_path, monkeypatch
 ):
     permission_file = tmp_path / "permissions.py"
     permission_file.write_text('add_permission("orders.read")\n', encoding="utf-8")
     monkeypatch.setattr(settings, "permission_config_root", str(tmp_path))
 
-    created_service, created = await register_service_with_status(
-        session,
-        "orders",
-        "Orders",
-        str(permission_file),
-    )
-    updated_service, created_again = await register_service_with_status(
-        session,
-        "orders",
-        "Updated Orders",
-        str(permission_file),
-    )
+    service = await register_service(session, "orders", "Orders", str(permission_file))
+    await set_service_active(session, service.id, False)
 
-    assert created is True
-    assert created_again is False
-    assert updated_service.id == created_service.id
-    assert updated_service.name == "Updated Orders"
+    with pytest.raises(ServiceAlreadyRegistered):
+        await register_service(session, "orders", "Hijacked", str(permission_file))
+
+    await session.refresh(service)
+    assert service.name == "Orders"
+    assert service.is_active is False

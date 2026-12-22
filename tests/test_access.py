@@ -133,7 +133,9 @@ async def test_current_user_rejects_missing_bearer_credentials():
     assert unauthenticated.value.status_code == 401
 
 
-def _stub_auth(monkeypatch, *, claims=None, identity=None, token_error=None):
+def _stub_auth(
+    monkeypatch, *, claims=None, identity=None, token_error=None, session_active=True
+):
     class FakeAuthService:
         def __init__(self):
             self.verified_tokens = []
@@ -148,6 +150,10 @@ def _stub_auth(monkeypatch, *, claims=None, identity=None, token_error=None):
         def get_identity(self, session, user_id):
             self.identity_lookups.append(user_id)
             return identity
+
+        def is_session_active(self, session, token_claims):
+            assert token_claims is claims
+            return session_active
 
     service = FakeAuthService()
     monkeypatch.setattr(
@@ -216,6 +222,20 @@ async def test_current_user_rejects_inactive_or_unverified_identity(
         is_verified=is_verified,
     )
     _stub_auth(monkeypatch, claims={"sub": str(user_id)}, identity=identity)
+
+    with pytest.raises(HTTPException) as unauthenticated:
+        await get_current_user(_bearer())
+
+    assert unauthenticated.value.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_current_user_rejects_token_from_an_ended_session(monkeypatch):
+    user_id = uuid4()
+    identity = SimpleNamespace(user_id=user_id, is_active=True, is_verified=True)
+    _stub_auth(
+        monkeypatch, claims={"sub": str(user_id)}, identity=identity, session_active=False
+    )
 
     with pytest.raises(HTTPException) as unauthenticated:
         await get_current_user(_bearer())

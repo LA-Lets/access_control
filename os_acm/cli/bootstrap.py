@@ -24,6 +24,7 @@ from os_acm.services.bootstrap import (
     ADMIN_PERMISSIONS,
     ADMIN_ROLE_NAME,
 )
+from os_acm.services.services import set_service_active
 
 ACM_SERVICE_NAME = "Access Control Module"
 ACM_SERVICE_DESCRIPTION = "ACM internal permissions"
@@ -312,6 +313,28 @@ async def require_empty_acm_state(
             )
 
 
+async def reactivate_acm_service(
+    *,
+    session_factory: async_sessionmaker = SessionFactory,
+) -> bool:
+    """Recover from an inactive ACM service, which disables every ACM permission.
+
+    The API cannot do this because authorizing the request needs those permissions, so it
+    is limited to operators with shell access to the server.
+    """
+    async with session_factory() as session:
+        async with session.begin():
+            service = await session.scalar(
+                select(Service).where(Service.identifier == ACM_SERVICE_IDENTIFIER)
+            )
+            if service is None:
+                raise BootstrapRefused("The ACM service is not registered; bootstrap it first.")
+            if service.is_active:
+                return False
+            await set_service_active(session, service.id, True)
+    return True
+
+
 async def bootstrap_default_admin() -> bool:
     await require_empty_acm_state()
     user_id = create_default_admin_identity()
@@ -337,9 +360,20 @@ def main(argv: list[str] | None = None) -> int:
             "then assign ACM's Administrator role"
         ),
     )
+    bootstrap_target.add_argument(
+        "--reactivate-acm-service",
+        action="store_true",
+        help="recovery: turn the ACM service back on if it was deactivated",
+    )
     args = parser.parse_args(argv)
 
     try:
+        if args.reactivate_acm_service:
+            reactivated = asyncio.run(reactivate_acm_service())
+            print(
+                "ACM service reactivated." if reactivated else "The ACM service is already active."
+            )
+            return 0
         if args.create_default_admin:
             initialized = asyncio.run(bootstrap_default_admin())
         else:
