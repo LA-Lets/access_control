@@ -10,7 +10,8 @@ from os_acm.model import Permission, Service
 from os_acm.services.bootstrap import ACM_SERVICE_IDENTIFIER
 from os_acm.services.permission_sources import resolve_permission_config_path
 
-_UNSET = object()
+# One "not sent" marker for the whole app: the routes pass this same object.
+from os_acm.services.roles import _UNSET
 
 
 class ServiceAlreadyRegistered(ValueError):
